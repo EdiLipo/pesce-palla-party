@@ -83,6 +83,7 @@
     ]),
     SURVIVOR_BONUS_POINTS: 150,
     HEART_BONUS_THRESHOLD_POINTS: 500,
+    RECENT_CATEGORY_HISTORY_LIMIT: 220,
     HOST_OVERRIDE_TIER: RARITY_TIERS.RARO,
     ROOM_CODE_LEN: 4,
     ROOM_CODE_ALPHABET: 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789',
@@ -776,19 +777,56 @@
     });
   }
 
-  function pickCategory(dbIndex, groupFilter, usedCategoryIds, rng = Math.random, previousCategoryId = null) {
+  function pickCategory(
+    dbIndex,
+    groupFilter,
+    usedCategoryIds,
+    rng = Math.random,
+    previousCategoryId = null,
+    recentCategoryIds = null,
+    previousPackId = null
+  ) {
     const playable = getPlayableCategories(dbIndex, groupFilter);
     if (playable.length === 0) return null;
-    const usedIds = usedCategoryIds || [];
-    const fresh = playable.filter(c => !usedIds.includes(c.id));
-    let pool = fresh;
+    const usedIds = new Set(usedCategoryIds || []);
+    const recentList = Array.isArray(recentCategoryIds) ? recentCategoryIds : [];
+    const recentSet = new Set(recentList);
+
+    // 1. Prefer categories unused in THIS match
+    let pool = playable.filter(c => !usedIds.has(c.id));
     if (pool.length === 0) {
-      // Cycle exhausted: avoid repeating the immediately previous category when >1 playable categories exist
       const nonImmediate = (previousCategoryId && playable.length > 1)
         ? playable.filter(c => c.id !== previousCategoryId)
         : playable;
       pool = nonImmediate.length > 0 ? nonImmediate : playable;
     }
+
+    // 2. Prefer categories NOT seen in recent cross-match history
+    if (recentSet.size > 0 && pool.length > 1) {
+      const unseenAcrossMatches = pool.filter(c => !recentSet.has(c.id));
+      if (unseenAcrossMatches.length > 0) {
+        pool = unseenAcrossMatches;
+      } else {
+        // Every playable category is in recent history: pick from the least-recently-played half
+        const recencyPos = new Map();
+        recentList.forEach((id, idx) => recencyPos.set(id, idx));
+        const sorted = [...pool].sort((a, b) => (recencyPos.get(a.id) ?? -1) - (recencyPos.get(b.id) ?? -1));
+        const oldestCount = Math.max(1, Math.ceil(sorted.length / 2));
+        pool = sorted.slice(0, oldestCount);
+        if (previousCategoryId && pool.length > 1) {
+          pool = pool.filter(c => c.id !== previousCategoryId);
+        }
+      }
+    }
+
+    // 3. Avoid picking the same Theme Pack twice in a row when multiple packs are available
+    if (previousPackId && pool.length > 1) {
+      const otherPack = pool.filter(c => (c.packId || c.group) !== previousPackId);
+      if (otherPack.length > 0) {
+        pool = otherPack;
+      }
+    }
+
     return pool[Math.floor(rng() * pool.length)];
   }
 
@@ -836,6 +874,10 @@
       })),
       round: 0,
       usedCategoryIds: [],
+      recentCategoryIds: Array.isArray(settings?.recentCategoryIds)
+        ? settings.recentCategoryIds.slice(-GAME_CONFIG.RECENT_CATEGORY_HISTORY_LIMIT)
+        : [],
+      lastCategoryPackId: null,
       categoryId: null,
       categoryPrompt: '',
       categoryIcon: '🐡',
@@ -882,7 +924,15 @@
     if (!hasFresh && playable.length > 0) {
       state.usedCategoryIds = state.categoryId ? [state.categoryId] : [];
     }
-    const cat = pickCategory(dbIndex, packFilter, state.usedCategoryIds, rng, state.categoryId);
+    const cat = pickCategory(
+      dbIndex,
+      packFilter,
+      state.usedCategoryIds,
+      rng,
+      state.categoryId,
+      state.recentCategoryIds,
+      state.lastCategoryPackId
+    );
     if (!cat) {
       throw new Error('Nessuna categoria pronta trovata nei pacchetti selezionati.');
     }
@@ -890,6 +940,14 @@
     if (!state.usedCategoryIds.includes(cat.id)) {
       state.usedCategoryIds.push(cat.id);
     }
+    if (!Array.isArray(state.recentCategoryIds)) state.recentCategoryIds = [];
+    const existingRecentIdx = state.recentCategoryIds.indexOf(cat.id);
+    if (existingRecentIdx >= 0) state.recentCategoryIds.splice(existingRecentIdx, 1);
+    state.recentCategoryIds.push(cat.id);
+    if (state.recentCategoryIds.length > GAME_CONFIG.RECENT_CATEGORY_HISTORY_LIMIT) {
+      state.recentCategoryIds = state.recentCategoryIds.slice(-GAME_CONFIG.RECENT_CATEGORY_HISTORY_LIMIT);
+    }
+    state.lastCategoryPackId = cat.packId || cat.group;
     state.phase = MATCH_PHASES.PLAYING;
     state.categoryId = cat.id;
     state.categoryPrompt = cat.prompt;
