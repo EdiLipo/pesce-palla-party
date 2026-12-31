@@ -216,13 +216,15 @@
       until: Date.now() + CFG.BUBBLE_DISPLAY_MS,
     });
     const pos = seatCoordsMap.get(fb.playerId) || { x: 50, y: 50 };
-    const bonusTxt = fb.tier === E.RARITY_TIERS.LEGGENDARIO
-      ? `+${fb.points} LEGGENDARIO!`
-      : (fb.tier === E.RARITY_TIERS.RARO ? `+${fb.points} RARO!` : `+${fb.points}`);
-    spawnPassRipple(pos.x, pos.y, fb.tier === E.RARITY_TIERS.LEGGENDARIO ? '#fde047' : '#38bdf8');
+    const bonusTxt = fb.extraHeart
+      ? `+${fb.points} • +${fb.extraHeartsEarned || 1} ❤️!`
+      : (fb.tier === E.RARITY_TIERS.LEGGENDARIO
+        ? `+${fb.points} LEGGENDARIO!`
+        : (fb.tier === E.RARITY_TIERS.RARO ? `+${fb.points} RARO!` : `+${fb.points}`));
+    spawnPassRipple(pos.x, pos.y, fb.extraHeart ? '#ff5c8a' : (fb.tier === E.RARITY_TIERS.LEGGENDARIO ? '#fde047' : '#38bdf8'));
     spawnScoreFloat(pos.x, pos.y, bonusTxt, fb.tier);
-    if (fb.tier === E.RARITY_TIERS.RARO || fb.tier === E.RARITY_TIERS.LEGGENDARIO) {
-      spawnBurstParticles(pos.x, pos.y, fb.tier);
+    if (fb.extraHeart || fb.tier === E.RARITY_TIERS.RARO || fb.tier === E.RARITY_TIERS.LEGGENDARIO) {
+      spawnBurstParticles(pos.x, pos.y, fb.extraHeart ? E.RARITY_TIERS.LEGGENDARIO : fb.tier);
     }
   }
 
@@ -1095,6 +1097,9 @@
       }
 
       const delay = (i * 0.37).toFixed(2);
+      const heartGoal = CFG.HEART_BONUS_THRESHOLD_POINTS;
+      const heartProg = Math.max(0, Math.min(heartGoal, p.heartProgress || 0));
+      const heartPct = heartGoal > 0 ? Math.round((heartProg / heartGoal) * 100) : 0;
       seat.innerHTML = `
         <div class="${bubbleCls}" id="bubble-${escapeHtml(p.id)}">${escapeHtml(bubbleText)}</div>
         <div class="seat-sprite" style="animation-delay:${delay}s;">${escapeHtml(p.emoji)}</div>
@@ -1103,6 +1108,9 @@
           <div class="seat-name${p.id === myId ? ' is-me' : ''}">${escapeHtml(p.name)}${p.isBot ? ' 🤖' : ''}</div>
           <div class="seat-hearts">${renderHearts(p.hearts, p.maxHearts)}</div>
           <div class="seat-pts">${p.points} pt</div>
+          <div class="seat-heart-bar" title="Prossimo cuore: ${heartProg}/${heartGoal} pt">
+            <div class="seat-heart-bar-fill" style="width:${heartPct}%"></div>
+          </div>
         </div>
       `;
       ring.appendChild(seat);
@@ -1191,7 +1199,7 @@
       if (f.type === 'ACCEPTED') {
         fb.className = 'feedback-line ok';
         const lbl = CFG.RARITY_LABELS[f.tier];
-        fb.textContent = `✅ ${f.canonical} (${lbl} +${f.points})${f.fuzzy ? ' ~typo ok' : ''}`;
+        fb.textContent = `✅ ${f.canonical} (${lbl} +${f.points})${f.fuzzy ? ' ~typo ok' : ''}${f.extraHeart ? ` • +${f.extraHeartsEarned || 1} ❤️` : ''}`;
       } else if (f.type === 'DUPLICATE' || f.type === 'INVALID' || f.type === 'EMPTY' || f.type === 'BOOM') {
         fb.className = 'feedback-line err';
         fb.textContent = `❌ ${f.text}`;
