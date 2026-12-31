@@ -15,11 +15,13 @@
     : '';
 
   function resolveScriptUrl(src) {
-    if (!BASE_URL) return src;
+    const ver = (MANIFEST && MANIFEST.ASSET_VERSION) ? String(MANIFEST.ASSET_VERSION) : '';
+    const versioned = (ver && !src.includes('?')) ? `${src}?v=${encodeURIComponent(ver)}` : src;
+    if (!BASE_URL) return versioned;
     try {
-      return new URL(src, BASE_URL).href;
+      return new URL(versioned, BASE_URL).href;
     } catch {
-      return src;
+      return versioned;
     }
   }
 
