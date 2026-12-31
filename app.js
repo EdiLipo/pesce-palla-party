@@ -47,6 +47,20 @@
   function savePref(k, v) { try { localStorage.setItem(k, v); } catch { mem[k] = v; } }
   function loadPref(k, def) { try { return localStorage.getItem(k) ?? def; } catch { return mem[k] ?? def; } }
 
+  function loadRecentCategoryIds() {
+    try {
+      const raw = loadPref('pescepalla_recent_cats', '[]');
+      const arr = JSON.parse(raw);
+      return Array.isArray(arr) ? arr.filter(x => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+  function saveRecentCategoryIds(ids) {
+    if (!Array.isArray(ids)) return;
+    savePref('pescepalla_recent_cats', JSON.stringify(ids.slice(-CFG.RECENT_CATEGORY_HISTORY_LIMIT)));
+  }
+
   function escapeHtml(str) {
     return String(str ?? '')
       .replace(/&/g, '&amp;')
@@ -809,11 +823,12 @@
       prewriteDraft = '';
       matchState = E.createMatchState({
         players: lobbyPlayers,
-        settings,
+        settings: { ...settings, recentCategoryIds: loadRecentCategoryIds() },
         roomCode,
         mode,
       });
       E.startCategoryRound(matchState, dbIndex, Date.now());
+      saveRecentCategoryIds(matchState.recentCategoryIds);
       showScreen('arena');
       renderArena();
       ensureTickLoop();
@@ -994,6 +1009,7 @@
         $('boom-flash').classList.add('hidden');
         lastAnswerBubbles.clear();
         E.startCategoryRound(matchState, dbIndex, Date.now());
+        saveRecentCategoryIds(matchState.recentCategoryIds);
         renderArena();
         if (canIControlActive()) $('answer-input').focus();
         scheduleBotIfActive();
