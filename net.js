@@ -2,7 +2,8 @@
 window.PufferNet = (function () {
   'use strict';
 
-  const PREFIX = window.PufferEngine.GAME_CONFIG.PEER_PREFIX;
+  const CFG = window.PufferEngine.GAME_CONFIG;
+  const PREFIX = CFG.PEER_PREFIX;
   let peer = null;
   let role = null; // 'host' | 'guest'
   let roomCode = null;
@@ -91,9 +92,10 @@ window.PufferNet = (function () {
         const timeout = setTimeout(() => {
           if (!settled) {
             settled = true;
+            destroy();
             reject(new Error(`Stanza "${roomCode}" non trovata o Host offline.`));
           }
-        }, 9000);
+        }, CFG.JOIN_ROOM_TIMEOUT_MS);
 
         hostConn.on('open', () => {
           clearTimeout(timeout);
@@ -113,6 +115,7 @@ window.PufferNet = (function () {
           clearTimeout(timeout);
           if (!settled) {
             settled = true;
+            destroy();
             reject(err);
           } else if (callbacks.onError) {
             callbacks.onError(err);
@@ -123,6 +126,7 @@ window.PufferNet = (function () {
       peer.on('error', err => {
         if (!settled) {
           settled = true;
+          destroy();
           reject(err);
         } else if (callbacks.onError) {
           callbacks.onError(err);
