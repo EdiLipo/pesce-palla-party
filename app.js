@@ -30,7 +30,9 @@
   let lastBeatAt = 0;
   let lastTypingSentAt = 0;
   let lastRenderedRound = 0;
+  let lastRenderedCategoryId = null;
   let wasMyTurnRendered = false;
+  let prewriteDraft = '';
   let clockOffsetMs = 0;
   let seatCoordsMap = new Map();
   let lastAnswerBubbles = new Map();
@@ -495,7 +497,9 @@
     matchState = null;
     lobbyPlayers = [];
     lastRenderedRound = 0;
+    lastRenderedCategoryId = null;
     wasMyTurnRendered = false;
+    prewriteDraft = '';
     lastAnswerBubbles.clear();
     $('top-room-chip').classList.add('hidden');
     $('lobby-error').textContent = '';
@@ -796,6 +800,10 @@
       clearLoops();
       lastAnswerBubbles.clear();
       lastHandledFeedbackAt = 0;
+      lastRenderedRound = 0;
+      lastRenderedCategoryId = null;
+      wasMyTurnRendered = false;
+      prewriteDraft = '';
       matchState = E.createMatchState({
         players: lobbyPlayers,
         settings,
@@ -846,9 +854,12 @@
     }
     SFX.pass(res.pill.tier);
     if (role === 'host') window.PufferNet.broadcast({ type: 'SFX', name: 'pass', tier: res.pill.tier });
-    $('answer-input').value = '';
+    if (matchState.mode === E.GAME_MODES.PASS_PHONE || actorId === myId) {
+      prewriteDraft = '';
+      $('answer-input').value = '';
+    }
     renderArena();
-    if (canIControlActive()) $('answer-input').focus();
+    if (canIControlActive()) $('answer-input').focus({ preventScroll: true });
     scheduleBotIfActive();
     sendStateToGuests();
   }
@@ -864,6 +875,7 @@
     const active = E.getActivePlayer(matchState);
     if (role === 'guest') {
       window.PufferNet.sendToHost({ type: 'SUBMIT', text: txt });
+      prewriteDraft = '';
       inp.value = '';
     } else {
       processTurnSubmission(active.id, txt);
@@ -871,8 +883,9 @@
   }
 
   function onTypingInput() {
-    if (!canIControlActive()) return;
     const txt = $('answer-input').value;
+    prewriteDraft = txt;
+    if (!canIControlActive()) return;
     if (role === 'guest') {
       const now = Date.now();
       if (now - lastTypingSentAt >= CFG.TYPING_THROTTLE_MS) {
@@ -892,11 +905,15 @@
 
   function onHostOverride() {
     if (role === 'guest' || !matchState || !matchState.lastRejected) return;
+    const overrideActorId = matchState.lastRejected.playerId;
     const res = E.applyHostOverride(matchState, matchState.lastRejected.text, Date.now());
     if (res.ok) {
       SFX.pass(res.pill.tier);
       if (role === 'host') window.PufferNet.broadcast({ type: 'SFX', name: 'pass', tier: res.pill.tier });
-      $('answer-input').value = '';
+      if (matchState.mode === E.GAME_MODES.PASS_PHONE || overrideActorId === myId) {
+        prewriteDraft = '';
+        $('answer-input').value = '';
+      }
       renderArena();
       scheduleBotIfActive();
       sendStateToGuests();
@@ -1124,9 +1141,13 @@
     const inp = $('answer-input');
     const sub = $('answer-submit-btn');
 
-    if (matchState.round !== lastRenderedRound) {
+    if (matchState.round !== lastRenderedRound || matchState.categoryId !== lastRenderedCategoryId) {
       lastRenderedRound = matchState.round;
+      lastRenderedCategoryId = matchState.categoryId;
+      prewriteDraft = '';
       inp.value = '';
+    } else if (canPrewrite && !inp.value && prewriteDraft) {
+      inp.value = prewriteDraft;
     }
 
     const ti = $('turn-indicator');
@@ -1163,7 +1184,15 @@
     }
 
     if (isMyTurn && !wasMyTurnRendered && matchState.phase === E.MATCH_PHASES.PLAYING) {
-      inp.focus();
+      if (!inp.value && prewriteDraft) inp.value = prewriteDraft;
+      try {
+        inp.focus({ preventScroll: true });
+      } catch {
+        inp.focus();
+      }
+      if (inp.value) {
+        try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch {}
+      }
       if (inp.value.trim()) onTypingInput();
     }
     wasMyTurnRendered = isMyTurn && matchState.phase === E.MATCH_PHASES.PLAYING;
