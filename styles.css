@@ -500,8 +500,12 @@ input[type="text"]:focus, select:focus {
 }
 .kb-fuse-row.danger {
   border-color: #fb7185;
-  box-shadow: 0 0 10px rgba(251, 113, 133, 0.55);
-  animation: pufferTremble 0.12s infinite alternate;
+  box-shadow: 0 0 12px rgba(251, 113, 133, 0.72);
+  animation: kbDangerGlow 0.55s ease-in-out infinite alternate;
+}
+@keyframes kbDangerGlow {
+  from { border-color: #fb7185; box-shadow: 0 0 6px rgba(251, 113, 133, 0.45); }
+  to { border-color: #ef4444; box-shadow: 0 0 14px rgba(239, 68, 68, 0.85); }
 }
 .kb-puffer-emoji { font-size: 20px; line-height: 1; flex: 0 0 auto; }
 .kb-fuse-track {
