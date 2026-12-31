@@ -1,0 +1,838 @@
+// PESCE PALLA PARTY — Controller UI, Audio WebAPI, Bot Loop & Sync PeerJS
+(function () {
+  'use strict';
+
+  const E = window.PufferEngine;
+  const CFG = E.GAME_CONFIG;
+
+  const allCategories = E.collectCategories([
+    window.PUFFER_DB_LUOGHI,
+    window.PUFFER_DB_PERSONE,
+    window.PUFFER_DB_CULTURA,
+  ]);
+  const dbIndex = E.buildCategoryIndex(allCategories);
+
+  // =========================================================================
+  // STATO LOCALE
+  // =========================================================================
+  let myId = 'host_' + Math.random().toString(36).slice(2, 8);
+  let myAvatar = CFG.AVATAR_OPTIONS[0];
+  let sfxOn = true;
+  let audioCtx = null;
+
+  let role = 'local'; // 'host' | 'guest' | 'local'
+  let matchState = null;
+  let lobbyPlayers = []; // usato solo in waiting room prima di matchState
+  let tickTimer = null;
+  let botTimer = null;
+  let boomTimer = null;
+  let lastBeatAt = 0;
+  let lastTypingSentAt = 0;
+  let clockOffsetMs = 0; // guest vs host approximate clock skew
+
+  const $ = id => document.getElementById(id);
+
+  // =========================================================================
+  // SAFE STORAGE
+  // =========================================================================
+  const mem = {};
+  function savePref(k, v) { try { localStorage.setItem(k, v); } catch { mem[k] = v; } }
+  function loadPref(k, def) { try { return localStorage.getItem(k) ?? def; } catch { return mem[k] ?? def; } }
+
+  // =========================================================================
+  // WEB AUDIO SFX
+  // =========================================================================
+  function getAudio() {
+    if (!sfxOn) return null;
+    if (!audioCtx && (window.AudioContext || window.webkitAudioContext)) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+    return audioCtx;
+  }
+  function tone(freq, dur, type = 'sine', vol = 0.08, slide = null) {
+    const ctx = getAudio();
+    if (!ctx) return;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, ctx.currentTime);
+    if (slide) osc.frequency.exponentialRampToValueAtTime(Math.max(40, slide), ctx.currentTime + dur);
+    g.gain.setValueAtTime(vol, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + dur);
+  }
+  const SFX = {
+    tick: urgency => tone(240 + urgency * 260, 0.055, 'triangle', 0.05 + urgency * 0.05),
+    pass: tier => {
+      if (tier === E.RARITY_TIERS.LEGGENDARIO) {
+        tone(523, 0.1, 'triangle', 0.11);
+        setTimeout(() => tone(659, 0.1, 'triangle', 0.11), 80);
+        setTimeout(() => tone(784, 0.12, 'triangle', 0.11), 160);
+        setTimeout(() => tone(1046, 0.28, 'sine', 0.13), 240);
+      } else if (tier === E.RARITY_TIERS.RARO) {
+        tone(523, 0.09, 'sine', 0.1);
+        setTimeout(() => tone(784, 0.16, 'sine', 0.1), 75);
+      } else if (tier === E.RARITY_TIERS.NON_COMUNE) {
+        tone(440, 0.08, 'sine', 0.09);
+        setTimeout(() => tone(620, 0.12, 'sine', 0.09), 65);
+      } else {
+        tone(480, 0.09, 'sine', 0.08, 660);
+      }
+    },
+    buzz: () => tone(165, 0.18, 'sawtooth', 0.09, 105),
+    boom: () => {
+      tone(150, 0.35, 'sawtooth', 0.16, 42);
+      setTimeout(() => tone(95, 0.42, 'square', 0.14, 34), 60);
+    },
+    win: () => {
+      [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => tone(f, 0.22, 'triangle', 0.11), i * 110));
+    },
+  };
+
+  // =========================================================================
+  // UI HELPERS
+  // =========================================================================
+  function toast(msg, ms = 2500) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.classList.remove('hidden');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => el.classList.add('hidden'), ms);
+  }
+
+  function showScreen(name) {
+    $('lobby-screen').classList.toggle('hidden', name !== 'lobby');
+    $('waiting-screen').classList.toggle('hidden', name !== 'waiting');
+    $('arena-screen').classList.toggle('hidden', name !== 'arena');
+    $('results-screen').classList.toggle('hidden', name !== 'results');
+    $('leave-btn').classList.toggle('hidden', name === 'lobby');
+  }
+
+  function spawnBubbles() {
+    const wrap = $('bubbles-bg');
+    wrap.innerHTML = '';
+    for (let i = 0; i < 16; i++) {
+      const b = document.createElement('div');
+      const sz = 14 + Math.random() * 44;
+      b.className = 'bubble';
+      b.style.width = `${sz}px`;
+      b.style.height = `${sz}px`;
+      b.style.left = `${Math.random() * 100}%`;
+      b.style.animationDuration = `${8 + Math.random() * 12}s`;
+      b.style.animationDelay = `${Math.random() * 8}s`;
+      wrap.appendChild(b);
+    }
+  }
+
+  function readSettings() {
+    return {
+      startingHearts: Number($('set-hearts').value) || CFG.DEFAULT_HEARTS,
+      safetyBufferSec: Number($('set-buffer').value) || (CFG.DEFAULT_SAFETY_BUFFER_MS / 1000),
+      categoryGroup: $('set-group').value || E.CATEGORY_GROUPS.ALL,
+      legendaryHeals: $('set-leg-heal').checked,
+    };
+  }
+
+  function renderHearts(h, maxH) {
+    let out = '';
+    for (let i = 0; i < maxH; i++) out += i < h ? '❤️' : '🖤';
+    return out;
+  }
+
+  function clearLoops() {
+    clearInterval(tickTimer);
+    clearTimeout(botTimer);
+    clearTimeout(boomTimer);
+    tickTimer = null;
+    botTimer = null;
+    boomTimer = null;
+  }
+
+  function getInviteUrl(code) {
+    const u = new URL(window.location.href);
+    u.searchParams.set('room', code);
+    return u.toString();
+  }
+
+  function nowAuthoritative() {
+    return Date.now() + (role === 'guest' ? clockOffsetMs : 0);
+  }
+
+  // =========================================================================
+  // BROADCAST & SYNC (HOST -> GUESTS)
+  // =========================================================================
+  function sendStateToGuests() {
+    if (role !== 'host' || !window.PufferNet) return;
+    window.PufferNet.broadcast({
+      type: 'STATE',
+      hostNow: Date.now(),
+      state: matchState,
+      lobbyPlayers,
+    });
+  }
+
+  // =========================================================================
+  // LOBBY & WAITING ROOM
+  // =========================================================================
+  function goHome() {
+    clearLoops();
+    if (window.PufferNet) window.PufferNet.destroy();
+    role = 'local';
+    matchState = null;
+    lobbyPlayers = [];
+    $('top-room-chip').classList.add('hidden');
+    $('lobby-error').textContent = '';
+    showScreen('lobby');
+  }
+
+  function getMyInfo() {
+    const nick = ($('nick-input').value || '').trim().slice(0, CFG.MAX_NICKNAME_LEN) || 'Giocatore';
+    savePref('pescepalla_nick', nick);
+    savePref('pescepalla_avatar', myAvatar);
+    return { id: myId, name: nick, emoji: myAvatar, isBot: false, isHost: true };
+  }
+
+  function renderWaitingRoom(roomCode, isPassPhone) {
+    showScreen('waiting');
+    $('waiting-room-code').textContent = roomCode || 'LOCAL';
+    $('room-share-box').classList.toggle('hidden', isPassPhone);
+    $('pass-phone-setup').classList.toggle('hidden', !isPassPhone);
+    $('top-room-chip').classList.toggle('hidden', isPassPhone);
+    $('top-room-chip').textContent = `STANZA: ${roomCode}`;
+
+    const isHost = role === 'host' || role === 'local';
+    $('start-game-btn').classList.toggle('hidden', !isHost);
+    $('add-bot-btn').classList.toggle('hidden', !isHost || isPassPhone);
+    $('guest-wait-msg').classList.toggle('hidden', isHost);
+
+    const list = $('waiting-players-list');
+    list.innerHTML = '';
+    $('waiting-count').textContent = lobbyPlayers.length;
+    lobbyPlayers.forEach(p => {
+      const card = document.createElement('div');
+      card.className = 'wp-card';
+      card.innerHTML = `<span style="font-size:24px;">${p.emoji}</span>
+        <span>${p.name}${p.isHost ? ' 👑' : ''}${p.isBot ? ' 🤖' : ''}</span>`;
+      list.appendChild(card);
+    });
+  }
+
+  async function onCreateOnlineRoom() {
+    $('lobby-error').textContent = '';
+    if (!window.PufferNet.isAvailable()) {
+      $('lobby-error').textContent = 'PeerJS non disponibile ora. Usa "Gioca contro i Bot" o "Un Solo Telefono"!';
+      return;
+    }
+    const me = getMyInfo();
+    const code = E.generateRoomCode();
+    $('create-room-btn').disabled = true;
+    try {
+      await window.PufferNet.hostRoom(code, {
+        onGuestOpen: () => sendStateToGuests(),
+        onGuestMessage: (peerId, msg) => handleHostIncoming(peerId, msg),
+        onGuestClose: peerId => handleGuestDisconnected(peerId),
+      });
+      role = 'host';
+      lobbyPlayers = [me];
+      renderWaitingRoom(code, false);
+      toast(`Stanza ${code} creata! Copia il link per invitare gli amici.`);
+    } catch (err) {
+      $('lobby-error').textContent = 'Errore creazione stanza: ' + (err?.message || err);
+    } finally {
+      $('create-room-btn').disabled = false;
+    }
+  }
+
+  async function onJoinOnlineRoom() {
+    $('lobby-error').textContent = '';
+    const code = ($('join-code-input').value || '').trim().toUpperCase();
+    if (code.length !== CFG.ROOM_CODE_LEN) {
+      $('lobby-error').textContent = 'Inserisci un codice di 4 caratteri!';
+      return;
+    }
+    if (!window.PufferNet.isAvailable()) {
+      $('lobby-error').textContent = 'PeerJS non disponibile ora.';
+      return;
+    }
+    const me = getMyInfo();
+    me.isHost = false;
+    $('join-room-btn').disabled = true;
+    try {
+      const res = await window.PufferNet.joinRoom(code, {
+        onHostMessage: msg => handleGuestIncoming(msg),
+        onHostClose: () => {
+          toast('Host disconnesso! Ritorno alla Lobby.');
+          goHome();
+        },
+      });
+      myId = res.peerId;
+      role = 'guest';
+      window.PufferNet.sendToHost({
+        type: 'JOIN',
+        player: { id: myId, name: me.name, emoji: me.emoji },
+      });
+      toast(`Connesso alla stanza ${code}!`);
+    } catch (err) {
+      $('lobby-error').textContent = err?.message || 'Impossibile entrare nella stanza.';
+    } finally {
+      $('join-room-btn').disabled = false;
+    }
+  }
+
+  function handleHostIncoming(peerId, msg) {
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'JOIN') {
+      if (lobbyPlayers.some(p => p.id === peerId)) return;
+      if (lobbyPlayers.length >= CFG.MAX_PLAYERS) return;
+      lobbyPlayers.push({
+        id: peerId,
+        name: String(msg.player?.name || 'Ospite').slice(0, CFG.MAX_NICKNAME_LEN),
+        emoji: msg.player?.emoji || '🐙',
+        isBot: false,
+        isHost: false,
+      });
+      if (!matchState || matchState.phase === E.MATCH_PHASES.LOBBY) {
+        renderWaitingRoom(window.PufferNet.getRoomCode(), false);
+      }
+      sendStateToGuests();
+    } else if (msg.type === 'TYPING' && matchState && matchState.phase === E.MATCH_PHASES.PLAYING) {
+      const active = E.getActivePlayer(matchState);
+      if (active && active.id === peerId) {
+        matchState.liveTyping = String(msg.text || '').slice(0, 40);
+        renderLiveTyping();
+        window.PufferNet.broadcast({ type: 'TYPING', text: matchState.liveTyping });
+      }
+    } else if (msg.type === 'SUBMIT' && matchState) {
+      processTurnSubmission(peerId, msg.text || '');
+    }
+  }
+
+  function handleGuestDisconnected(peerId) {
+    lobbyPlayers = lobbyPlayers.filter(p => p.id !== peerId);
+    if (matchState) {
+      const p = matchState.players.find(pl => pl.id === peerId);
+      if (p) {
+        p.alive = false;
+        p.hearts = 0;
+      }
+    }
+    if (!matchState || matchState.phase === E.MATCH_PHASES.LOBBY) {
+      renderWaitingRoom(window.PufferNet.getRoomCode(), false);
+    } else {
+      renderArena();
+    }
+    sendStateToGuests();
+  }
+
+  function handleGuestIncoming(msg) {
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'TYPING') {
+      if (matchState) {
+        matchState.liveTyping = msg.text || '';
+        renderLiveTyping();
+      }
+      return;
+    }
+    if (msg.type === 'SFX') {
+      if (msg.name === 'pass') SFX.pass(msg.tier);
+      else if (msg.name === 'buzz') SFX.buzz();
+      else if (msg.name === 'boom') SFX.boom();
+      else if (msg.name === 'win') SFX.win();
+      return;
+    }
+    if (msg.type === 'STATE') {
+      if (typeof msg.hostNow === 'number') {
+        clockOffsetMs = msg.hostNow - Date.now();
+      }
+      if (Array.isArray(msg.lobbyPlayers)) lobbyPlayers = msg.lobbyPlayers;
+      matchState = msg.state;
+
+      if (!matchState || matchState.phase === E.MATCH_PHASES.LOBBY) {
+        renderWaitingRoom(window.PufferNet.getRoomCode(), false);
+      } else if (matchState.phase === E.MATCH_PHASES.FINISHED) {
+        renderResults();
+      } else {
+        renderArena();
+        ensureTickLoop();
+      }
+    }
+  }
+
+  function onPlayBots() {
+    clearLoops();
+    if (window.PufferNet) window.PufferNet.destroy();
+    role = 'local';
+    const me = getMyInfo();
+    const bots = CFG.BOT_ROSTER.slice(0, 3).map((b, i) => ({
+      id: `bot_${i}`,
+      name: b.name,
+      emoji: b.emoji,
+      isBot: true,
+      isHost: false,
+      tierWeights: b.tierWeights,
+    }));
+    lobbyPlayers = [me, ...bots];
+    launchMatch(E.GAME_MODES.BOTS, 'BOT');
+  }
+
+  function onPassPhoneLobby() {
+    clearLoops();
+    if (window.PufferNet) window.PufferNet.destroy();
+    role = 'local';
+    const me = getMyInfo();
+    lobbyPlayers = [
+      me,
+      { id: 'local_2', name: 'Amico 2', emoji: '🐙', isBot: false, isHost: false },
+    ];
+    renderWaitingRoom('LOCAL', true);
+  }
+
+  function addBotToWaiting() {
+    if (lobbyPlayers.length >= CFG.MAX_PLAYERS) return;
+    const idx = lobbyPlayers.filter(p => p.isBot).length % CFG.BOT_ROSTER.length;
+    const b = CFG.BOT_ROSTER[idx];
+    lobbyPlayers.push({
+      id: `bot_${Date.now()}_${idx}`,
+      name: b.name,
+      emoji: b.emoji,
+      isBot: true,
+      isHost: false,
+      tierWeights: b.tierWeights,
+    });
+    renderWaitingRoom(window.PufferNet.getRoomCode(), false);
+    sendStateToGuests();
+  }
+
+  function addLocalPlayer() {
+    const inp = $('local-player-name');
+    const name = inp.value.trim().slice(0, CFG.MAX_NICKNAME_LEN);
+    if (!name) return;
+    if (lobbyPlayers.length >= CFG.MAX_PLAYERS) {
+      toast('Massimo giocatori raggiunto!');
+      return;
+    }
+    const emoji = CFG.AVATAR_OPTIONS[lobbyPlayers.length % CFG.AVATAR_OPTIONS.length];
+    lobbyPlayers.push({ id: `local_${Date.now()}`, name, emoji, isBot: false, isHost: false });
+    inp.value = '';
+    renderWaitingRoom('LOCAL', true);
+  }
+
+  function onStartFromWaiting() {
+    if (lobbyPlayers.length < CFG.MIN_PLAYERS) {
+      toast('Servono almeno 2 giocatori (o aggiungi un Bot)!');
+      return;
+    }
+    const isPass = $('room-share-box').classList.contains('hidden');
+    const mode = isPass ? E.GAME_MODES.PASS_PHONE : E.GAME_MODES.ONLINE;
+    const code = isPass ? 'LOCAL' : (window.PufferNet.getRoomCode() || 'ROOM');
+    launchMatch(mode, code);
+  }
+
+  // =========================================================================
+  // GAMEPLAY LOOP (HOST / LOCAL AUTHORITATIVE)
+  // =========================================================================
+  function launchMatch(mode, roomCode) {
+    clearLoops();
+    matchState = E.createMatchState({
+      players: lobbyPlayers,
+      settings: readSettings(),
+      roomCode,
+      mode,
+    });
+    E.startCategoryRound(matchState, dbIndex, Date.now());
+    showScreen('arena');
+    renderArena();
+    ensureTickLoop();
+    scheduleBotIfActive();
+    sendStateToGuests();
+  }
+
+  function canIControlActive() {
+    if (!matchState || matchState.phase !== E.MATCH_PHASES.PLAYING) return false;
+    const active = E.getActivePlayer(matchState);
+    if (!active || active.isBot) return false;
+    if (matchState.mode === E.GAME_MODES.PASS_PHONE) return true;
+    return active.id === myId;
+  }
+
+  function processTurnSubmission(actorId, rawText) {
+    if (!matchState || matchState.phase !== E.MATCH_PHASES.PLAYING) return;
+    const res = E.submitTurnAnswer(matchState, dbIndex, actorId, rawText, Date.now());
+    if (!res.ok) {
+      SFX.buzz();
+      if (role === 'host') window.PufferNet.broadcast({ type: 'SFX', name: 'buzz' });
+      const form = $('answer-form');
+      form.classList.remove('shake');
+      void form.offsetWidth;
+      form.classList.add('shake');
+      renderArena();
+      sendStateToGuests();
+      return;
+    }
+    SFX.pass(res.pill.tier);
+    if (role === 'host') window.PufferNet.broadcast({ type: 'SFX', name: 'pass', tier: res.pill.tier });
+    $('answer-input').value = '';
+    renderArena();
+    if (canIControlActive()) $('answer-input').focus();
+    scheduleBotIfActive();
+    sendStateToGuests();
+  }
+
+  function onAnswerSubmit(e) {
+    e.preventDefault();
+    if (!matchState || matchState.phase !== E.MATCH_PHASES.PLAYING) return;
+    const inp = $('answer-input');
+    const txt = inp.value;
+    if (!txt.trim()) return;
+    if (!canIControlActive()) return;
+
+    const active = E.getActivePlayer(matchState);
+    if (role === 'guest') {
+      window.PufferNet.sendToHost({ type: 'SUBMIT', text: txt });
+      inp.value = '';
+    } else {
+      processTurnSubmission(active.id, txt);
+    }
+  }
+
+  function onTypingInput() {
+    if (!canIControlActive()) return;
+    const txt = $('answer-input').value;
+    if (role === 'guest') {
+      const now = Date.now();
+      if (now - lastTypingSentAt >= CFG.TYPING_THROTTLE_MS) {
+        lastTypingSentAt = now;
+        window.PufferNet.sendToHost({ type: 'TYPING', text: txt });
+      }
+    } else if (matchState) {
+      matchState.liveTyping = txt;
+      renderLiveTyping();
+      const now = Date.now();
+      if (role === 'host' && now - lastTypingSentAt >= CFG.TYPING_THROTTLE_MS) {
+        lastTypingSentAt = now;
+        window.PufferNet.broadcast({ type: 'TYPING', text: txt });
+      }
+    }
+  }
+
+  function onHostOverride() {
+    if (role === 'guest' || !matchState || !matchState.lastRejected) return;
+    const res = E.applyHostOverride(matchState, matchState.lastRejected.text, Date.now());
+    if (res.ok) {
+      SFX.pass(res.pill.tier);
+      if (role === 'host') window.PufferNet.broadcast({ type: 'SFX', name: 'pass', tier: res.pill.tier });
+      $('answer-input').value = '';
+      renderArena();
+      scheduleBotIfActive();
+      sendStateToGuests();
+    }
+  }
+
+  function scheduleBotIfActive() {
+    clearTimeout(botTimer);
+    if (role === 'guest' || !matchState || matchState.phase !== E.MATCH_PHASES.PLAYING) return;
+    const active = E.getActivePlayer(matchState);
+    if (!active || !active.isBot) return;
+
+    const ans = E.pickBotAnswer(dbIndex, matchState, active);
+    if (!ans) return;
+    const rem = Math.max(1200, matchState.fuseDeadlineMs - Date.now());
+    const maxWait = Math.min(CFG.BOT_MAX_DELAY_MS, Math.max(CFG.BOT_MIN_DELAY_MS, rem - 1600));
+    const delay = CFG.BOT_MIN_DELAY_MS + Math.random() * Math.max(200, maxWait - CFG.BOT_MIN_DELAY_MS);
+
+    // Simula digitazione bot
+    let typed = 0;
+    const step = Math.max(90, Math.floor((delay * 0.7) / Math.max(1, ans.length)));
+    const typeBot = () => {
+      if (!matchState || matchState.phase !== E.MATCH_PHASES.PLAYING) return;
+      const cur = E.getActivePlayer(matchState);
+      if (!cur || cur.id !== active.id) return;
+      typed += 1;
+      matchState.liveTyping = ans.slice(0, typed);
+      renderLiveTyping();
+      if (role === 'host') window.PufferNet.broadcast({ type: 'TYPING', text: matchState.liveTyping });
+      if (typed < ans.length) {
+        botTimer = setTimeout(typeBot, step);
+      } else {
+        botTimer = setTimeout(() => processTurnSubmission(active.id, ans), 260);
+      }
+    };
+    botTimer = setTimeout(typeBot, 450);
+  }
+
+  function ensureTickLoop() {
+    if (tickTimer) return;
+    tickTimer = setInterval(() => {
+      if (!matchState || matchState.phase !== E.MATCH_PHASES.PLAYING) return;
+      const now = nowAuthoritative();
+      const remaining = Math.max(0, matchState.fuseDeadlineMs - now);
+      const total = Math.max(CFG.FUSE_MIN_MS, matchState.fuseTotalMs || CFG.FUSE_MIN_MS);
+      const urgency = Math.min(1, Math.max(0, 1 - (remaining / total)));
+
+      updatePufferVisual(urgency);
+
+      const beatGap = Math.max(170, 950 - urgency * 760);
+      if (now - lastBeatAt >= beatGap) {
+        lastBeatAt = now;
+        SFX.tick(urgency);
+      }
+
+      if (role !== 'guest' && remaining <= 0) {
+        triggerExplosion();
+      }
+    }, 80);
+  }
+
+  function triggerExplosion() {
+    clearTimeout(botTimer);
+    const out = E.handleFuseExplosion(matchState, Date.now());
+    if (!out.ok) return;
+    SFX.boom();
+    if (role === 'host') window.PufferNet.broadcast({ type: 'SFX', name: 'boom' });
+
+    const zone = $('puffer-zone');
+    zone.classList.remove('boom-shake');
+    void zone.offsetWidth;
+    zone.classList.add('boom-shake');
+    $('boom-flash').classList.remove('hidden');
+
+    renderArena();
+    sendStateToGuests();
+
+    if (out.finished) {
+      SFX.win();
+      if (role === 'host') window.PufferNet.broadcast({ type: 'SFX', name: 'win' });
+      boomTimer = setTimeout(() => renderResults(), 1800);
+    } else {
+      boomTimer = setTimeout(() => {
+        $('boom-flash').classList.add('hidden');
+        E.startCategoryRound(matchState, dbIndex, Date.now());
+        renderArena();
+        if (canIControlActive()) $('answer-input').focus();
+        scheduleBotIfActive();
+        sendStateToGuests();
+      }, CFG.BOOM_PAUSE_MS);
+    }
+  }
+
+  // =========================================================================
+  // RENDERING ARENA & PODIUM
+  // =========================================================================
+  function updatePufferVisual(urgency) {
+    const svg = $('puffer-svg');
+    const body = $('puffer-body');
+    const sweat = $('puffer-sweat');
+    const scale = 0.88 + urgency * 0.42;
+    svg.style.transform = `scale(${scale.toFixed(3)})`;
+    // Giallo -> Arancione -> Rosso man mano che la miccia brucia
+    const r = 255;
+    const g = Math.round(212 - urgency * 145);
+    const b = Math.round(59 - urgency * 20);
+    body.setAttribute('fill', `rgb(${r},${g},${b})`);
+    sweat.setAttribute('opacity', urgency > 0.55 ? '1' : '0');
+    svg.classList.toggle('danger-pulse', urgency > 0.72);
+  }
+
+  function renderLiveTyping() {
+    const box = $('live-typing-box');
+    const txt = matchState?.liveTyping || '';
+    box.textContent = txt || '...';
+    box.classList.toggle('active', Boolean(txt));
+  }
+
+  function renderArena() {
+    if (!matchState) return;
+    showScreen('arena');
+    $('cat-meta').textContent = `ROUND ${matchState.round} • ${matchState.categoryGroup}`;
+    $('cat-prompt').textContent = `${matchState.categoryIcon} ${matchState.categoryPrompt}`;
+
+    const active = E.getActivePlayer(matchState);
+    const isMyTurn = canIControlActive();
+    const ti = $('turn-indicator');
+    if (matchState.phase === E.MATCH_PHASES.BOOM) {
+      ti.textContent = matchState.lastBoom?.eliminated
+        ? `💥 ${matchState.lastBoom.playerName} ELIMINATO!`
+        : `💥 ${matchState.lastBoom?.playerName} perde 1 cuore!`;
+      ti.className = 'turn-indicator is-me';
+      $('boom-flash').classList.remove('hidden');
+    } else if (active) {
+      $('boom-flash').classList.add('hidden');
+      if (matchState.mode === E.GAME_MODES.PASS_PHONE) {
+        ti.textContent = `PASSA IL TELEFONO A: ${active.emoji} ${active.name}!`;
+        ti.className = 'turn-indicator is-me';
+      } else {
+        ti.textContent = isMyTurn ? '🔥 TOCCA A TE! SCRIVI!' : `Turno di ${active.emoji} ${active.name}`;
+        ti.className = 'turn-indicator' + (isMyTurn ? ' is-me' : '');
+      }
+    }
+
+    const inp = $('answer-input');
+    const sub = $('answer-submit-btn');
+    inp.disabled = !isMyTurn;
+    sub.disabled = !isMyTurn;
+    inp.placeholder = isMyTurn ? 'Scrivi una risposta e premi Invio...' : `Aspetta il turno di ${active?.name || '...'}`;
+
+    renderLiveTyping();
+
+    // Feedback line
+    const fb = $('feedback-line');
+    const ov = $('host-override-btn');
+    if (matchState.lastFeedback) {
+      const f = matchState.lastFeedback;
+      if (f.type === 'ACCEPTED') {
+        fb.className = 'feedback-line ok';
+        const lbl = CFG.RARITY_LABELS[f.tier];
+        fb.textContent = `✅ ${f.canonical} (${lbl} +${f.points})${f.healed ? ' +1 ❤️!' : ''}${f.fuzzy ? ' ~typo ok' : ''}`;
+      } else if (f.type === 'DUPLICATE' || f.type === 'INVALID' || f.type === 'EMPTY' || f.type === 'BOOM') {
+        fb.className = 'feedback-line err';
+        fb.textContent = `❌ ${f.text}`;
+      } else {
+        fb.className = 'feedback-line';
+        fb.textContent = f.text || '';
+      }
+    } else {
+      fb.textContent = '';
+    }
+    const canOverride = role !== 'guest' && matchState.lastRejected && matchState.phase === E.MATCH_PHASES.PLAYING;
+    ov.classList.toggle('hidden', !canOverride);
+    if (canOverride) {
+      ov.textContent = `✅ Accetta "${matchState.lastRejected.text}" (+50 Raro)`;
+    }
+
+    // Players list
+    const pl = $('arena-players-list');
+    pl.innerHTML = '';
+    for (const p of matchState.players) {
+      const row = document.createElement('div');
+      row.className = 'p-row' +
+        (active && active.id === p.id && matchState.phase === E.MATCH_PHASES.PLAYING ? ' active-turn' : '') +
+        (!p.alive ? ' eliminated' : '');
+      row.innerHTML = `
+        <span class="p-emoji">${p.emoji}</span>
+        <div class="p-info">
+          <div class="p-name">${p.name}${p.isBot ? ' 🤖' : ''}</div>
+          <div class="p-hearts">${renderHearts(p.hearts, p.maxHearts)}</div>
+        </div>
+        <span class="p-pts">${p.points}</span>
+      `;
+      pl.appendChild(row);
+    }
+
+    // Used answers rarity pills
+    $('used-count').textContent = matchState.usedAnswers.length;
+    const pills = $('used-pills');
+    pills.innerHTML = '';
+    for (const a of matchState.usedAnswers) {
+      const sp = document.createElement('span');
+      sp.className = `rarity-pill tier-${a.tier}`;
+      sp.textContent = `${a.canonical} • ${CFG.RARITY_LABELS[a.tier]} +${a.points}`;
+      pills.appendChild(sp);
+    }
+  }
+
+  function renderResults() {
+    clearLoops();
+    if (!matchState) return;
+    showScreen('results');
+    const standings = E.getStandings(matchState);
+    const winner = standings[0];
+    $('winner-headline').textContent = `🎉 VINCE ${winner.emoji} ${winner.name.toUpperCase()}!`;
+
+    const rc = $('rarest-card');
+    if (matchState.rarestAnswer) {
+      const ra = matchState.rarestAnswer;
+      rc.className = `rarest-card tier-${ra.tier}`;
+      rc.innerHTML = `💎 RISPOSTA PIÙ RARA: <b>${ra.canonical}</b> (${CFG.RARITY_LABELS[ra.tier]} +${ra.points}) — <i>${ra.playerName}</i>`;
+    } else {
+      rc.className = 'rarest-card hidden';
+    }
+
+    const tbody = $('results-tbody');
+    tbody.innerHTML = '';
+    standings.forEach((p, idx) => {
+      const tr = document.createElement('tr');
+      if (idx === 0) tr.className = 'first';
+      tr.innerHTML = `<td>${idx + 1}</td><td>${p.emoji} ${p.name}</td><td>${p.points} pt</td><td>${renderHearts(p.hearts, p.maxHearts)}</td><td>${p.answersCount}</td>`;
+      tbody.appendChild(tr);
+    });
+
+    $('play-again-btn').classList.toggle('hidden', role === 'guest');
+  }
+
+  // =========================================================================
+  // INIT
+  // =========================================================================
+  function init() {
+    spawnBubbles();
+    $('db-stats-badge').textContent = `📚 ${dbIndex.list.length} Categorie • ${dbIndex.totalCanonical} Risposte Italiane Tiered!`;
+
+    const savedNick = loadPref('pescepalla_nick', '');
+    if (savedNick) $('nick-input').value = savedNick;
+    myAvatar = loadPref('pescepalla_avatar', CFG.AVATAR_OPTIONS[0]);
+
+    const ag = $('avatar-grid');
+    CFG.AVATAR_OPTIONS.forEach(em => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'avatar-btn' + (em === myAvatar ? ' active' : '');
+      b.textContent = em;
+      b.onclick = () => {
+        myAvatar = em;
+        ag.querySelectorAll('.avatar-btn').forEach(x => x.classList.remove('active'));
+        b.classList.add('active');
+      };
+      ag.appendChild(b);
+    });
+
+    // Auto-fill ?room=XXXX from invite URL
+    const params = new URLSearchParams(window.location.search);
+    const roomParam = params.get('room');
+    if (roomParam) {
+      $('join-code-input').value = roomParam.toUpperCase().slice(0, 4);
+      toast(`Codice stanza ${roomParam.toUpperCase()} precompilato! Premi ENTRA.`);
+    }
+
+    $('brand-home').onclick = goHome;
+    $('leave-btn').onclick = goHome;
+    $('back-lobby-btn').onclick = goHome;
+    $('sound-btn').onclick = () => {
+      sfxOn = !sfxOn;
+      $('sound-btn').textContent = sfxOn ? '🔊 Audio' : '🔇 Muto';
+    };
+
+    $('create-room-btn').onclick = onCreateOnlineRoom;
+    $('join-room-btn').onclick = onJoinOnlineRoom;
+    $('play-bots-btn').onclick = onPlayBots;
+    $('pass-phone-btn').onclick = onPassPhoneLobby;
+    $('add-bot-btn').onclick = addBotToWaiting;
+    $('add-local-player-btn').onclick = addLocalPlayer;
+    $('start-game-btn').onclick = onStartFromWaiting;
+    $('play-again-btn').onclick = () => {
+      if (role === 'guest') return;
+      launchMatch(matchState.mode, matchState.roomCode);
+    };
+
+    $('copy-link-btn').onclick = async () => {
+      const url = getInviteUrl(window.PufferNet.getRoomCode() || '');
+      if (navigator.share) {
+        try { await navigator.share({ title: 'Pesce Palla Party 🐡', text: 'Entra nella mia stanza!', url }); return; } catch {}
+      }
+      try {
+        await navigator.clipboard.writeText(url);
+        toast('Link invito copiato! Incollalo su WhatsApp/Discord.');
+      } catch {
+        toast('Codice stanza: ' + window.PufferNet.getRoomCode());
+      }
+    };
+
+    $('answer-form').addEventListener('submit', onAnswerSubmit);
+    $('answer-input').addEventListener('input', onTypingInput);
+    $('host-override-btn').onclick = onHostOverride;
+  }
+
+  init();
+})();
