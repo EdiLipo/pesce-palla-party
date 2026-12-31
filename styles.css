@@ -899,12 +899,34 @@ input[type="text"]:focus, select:focus {
   .pack-chip-icon { font-size: 12px; }
   .pack-chip-name { font-size: 10.5px; }
   .pack-chip-meta { font-size: 9px; padding: 1px 4px; }
+  html:has(#arena-screen:not(.hidden)),
+  body:has(#arena-screen:not(.hidden)) {
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+  body:has(#arena-screen:not(.hidden)) {
+    display: flex;
+    flex-direction: column;
+  }
+  body:has(#arena-screen:not(.hidden)) #topbar {
+    position: relative;
+    flex: 0 0 auto;
+  }
   body:has(#arena-screen:not(.hidden)) #app {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
     padding: 6px 8px 8px;
   }
   #arena-screen {
-    height: calc(100vh - 54px);
-    height: calc(100dvh - 54px);
+    flex: 1 1 0;
+    min-height: 0;
+    max-height: 100%;
     gap: 6px;
     overflow: hidden;
   }
@@ -912,9 +934,8 @@ input[type="text"]:focus, select:focus {
   .cat-meta { font-size: 9.5px; letter-spacing: 1px; }
   .cat-prompt { font-size: clamp(14px, 4vw, 17px); margin-top: 2px; line-height: 1.12; }
   #reef-arena {
-    flex: 1 1 auto;
-    min-height: 220px;
-    max-height: 52dvh;
+    flex: 1 1 0;
+    min-height: 180px;
     aspect-ratio: auto;
     border-radius: 18px;
   }
