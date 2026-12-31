@@ -903,23 +903,6 @@
     }
   }
 
-  function onHostOverride() {
-    if (role === 'guest' || !matchState || !matchState.lastRejected) return;
-    const overrideActorId = matchState.lastRejected.playerId;
-    const res = E.applyHostOverride(matchState, matchState.lastRejected.text, Date.now());
-    if (res.ok) {
-      SFX.pass(res.pill.tier);
-      if (role === 'host') window.PufferNet.broadcast({ type: 'SFX', name: 'pass', tier: res.pill.tier });
-      if (matchState.mode === E.GAME_MODES.PASS_PHONE || overrideActorId === myId) {
-        prewriteDraft = '';
-        $('answer-input').value = '';
-      }
-      renderArena();
-      scheduleBotIfActive();
-      sendStateToGuests();
-    }
-  }
-
   function scheduleBotIfActive() {
     clearTimeout(botTimer);
     if (role === 'guest' || !matchState || matchState.phase !== E.MATCH_PHASES.PLAYING) return;
@@ -1203,7 +1186,6 @@
     triggerAcceptedFx(matchState.lastFeedback);
 
     const fb = $('feedback-line');
-    const ov = $('host-override-btn');
     if (matchState.lastFeedback) {
       const f = matchState.lastFeedback;
       if (f.type === 'ACCEPTED') {
@@ -1219,13 +1201,6 @@
       }
     } else {
       fb.textContent = '';
-    }
-    const canOverride = role !== 'guest' && matchState.lastRejected && matchState.phase === E.MATCH_PHASES.PLAYING;
-    ov.classList.toggle('hidden', !canOverride);
-    if (canOverride) {
-      const ovPts = CFG.RARITY_POINTS[CFG.HOST_OVERRIDE_TIER];
-      const ovLbl = CFG.RARITY_LABELS[CFG.HOST_OVERRIDE_TIER];
-      ov.textContent = `✅ Accetta "${matchState.lastRejected.text}" (+${ovPts} ${ovLbl})`;
     }
 
     $('used-count').textContent = matchState.usedAnswers.length;
@@ -1349,7 +1324,6 @@
 
     $('answer-form').addEventListener('submit', onAnswerSubmit);
     $('answer-input').addEventListener('input', onTypingInput);
-    $('host-override-btn').onclick = onHostOverride;
   }
 
   init();
