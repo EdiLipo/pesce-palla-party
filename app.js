@@ -29,6 +29,8 @@
   let boomTimer = null;
   let lastBeatAt = 0;
   let lastTypingSentAt = 0;
+  let lastRenderedRound = 0;
+  let wasMyTurnRendered = false;
   let clockOffsetMs = 0;
   let seatCoordsMap = new Map();
   let lastAnswerBubbles = new Map();
@@ -492,6 +494,8 @@
     role = 'local';
     matchState = null;
     lobbyPlayers = [];
+    lastRenderedRound = 0;
+    wasMyTurnRendered = false;
     lastAnswerBubbles.clear();
     $('top-room-chip').classList.add('hidden');
     $('lobby-error').textContent = '';
@@ -1113,6 +1117,18 @@
 
     const active = E.getActivePlayer(matchState);
     const isMyTurn = canIControlActive();
+    const myPlayer = matchState.players.find(p => p.id === myId);
+    const canPrewrite = matchState.phase === E.MATCH_PHASES.PLAYING &&
+      matchState.mode !== E.GAME_MODES.PASS_PHONE &&
+      Boolean(myPlayer && myPlayer.alive);
+    const inp = $('answer-input');
+    const sub = $('answer-submit-btn');
+
+    if (matchState.round !== lastRenderedRound) {
+      lastRenderedRound = matchState.round;
+      inp.value = '';
+    }
+
     const ti = $('turn-indicator');
     if (matchState.phase === E.MATCH_PHASES.BOOM) {
       ti.textContent = matchState.lastBoom?.eliminated
@@ -1125,17 +1141,32 @@
       if (matchState.mode === E.GAME_MODES.PASS_PHONE) {
         ti.textContent = `PASSA IL TELEFONO A: ${active.emoji} ${active.name}!`;
         ti.className = 'turn-indicator is-me';
+      } else if (isMyTurn) {
+        ti.textContent = inp.value.trim() ? '🔥 TOCCA A TE! PREMI INVIO!' : '🔥 TOCCA A TE! SCRIVI!';
+        ti.className = 'turn-indicator is-me';
       } else {
-        ti.textContent = isMyTurn ? '🔥 TOCCA A TE! SCRIVI!' : `Turno di ${active.emoji} ${active.name}...`;
-        ti.className = 'turn-indicator' + (isMyTurn ? ' is-me' : '');
+        ti.textContent = `Turno di ${active.emoji} ${active.name}...`;
+        ti.className = 'turn-indicator';
       }
     }
 
-    const inp = $('answer-input');
-    const sub = $('answer-submit-btn');
-    inp.disabled = !isMyTurn;
+    inp.disabled = !isMyTurn && !canPrewrite;
     sub.disabled = !isMyTurn;
-    inp.placeholder = isMyTurn ? 'Scrivi una risposta...' : `Aspetta il turno di ${active?.name || '...'}`;
+    if (isMyTurn) {
+      inp.placeholder = 'Scrivi una risposta...';
+    } else if (canPrewrite) {
+      inp.placeholder = 'Prepara la risposta (poi premi Invio)...';
+    } else if (matchState.phase === E.MATCH_PHASES.BOOM) {
+      inp.placeholder = 'Attendi il prossimo round...';
+    } else {
+      inp.placeholder = 'Sei stato eliminato';
+    }
+
+    if (isMyTurn && !wasMyTurnRendered && matchState.phase === E.MATCH_PHASES.PLAYING) {
+      inp.focus();
+      if (inp.value.trim()) onTypingInput();
+    }
+    wasMyTurnRendered = isMyTurn && matchState.phase === E.MATCH_PHASES.PLAYING;
 
     renderPlayersRing(active);
     positionPufferToward(active ? active.id : null);
