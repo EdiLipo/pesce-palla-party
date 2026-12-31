@@ -82,6 +82,7 @@
       }),
     ]),
     SURVIVOR_BONUS_POINTS: 150,
+    HEART_BONUS_THRESHOLD_POINTS: 500,
     HOST_OVERRIDE_TIER: RARITY_TIERS.RARO,
     ROOM_CODE_LEN: 4,
     ROOM_CODE_ALPHABET: 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789',
@@ -827,6 +828,7 @@
         hearts: safeHearts,
         maxHearts: safeHearts,
         points: 0,
+        heartProgress: 0,
         answersCount: 0,
         legendaryCount: 0,
         alive: true,
@@ -920,6 +922,18 @@
       player.legendaryCount += 1;
     }
 
+    const threshold = GAME_CONFIG.HEART_BONUS_THRESHOLD_POINTS;
+    let extraHeartsEarned = 0;
+    if (threshold > 0) {
+      player.heartProgress = (player.heartProgress || 0) + answerInfo.points;
+      while (player.heartProgress >= threshold) {
+        player.heartProgress -= threshold;
+        player.hearts += 1;
+        player.maxHearts = Math.max(player.maxHearts, player.hearts);
+        extraHeartsEarned += 1;
+      }
+    }
+
     const pill = {
       canonical: answerInfo.canonical,
       canonicalNorm: answerInfo.canonicalNorm,
@@ -929,6 +943,8 @@
       playerId: player.id,
       override: isOverride,
       fuzzy: Boolean(answerInfo.fuzzy),
+      extraHeart: extraHeartsEarned > 0,
+      extraHeartsEarned,
     };
     state.usedAnswers.unshift(pill);
 
