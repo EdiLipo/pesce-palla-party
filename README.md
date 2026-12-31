@@ -5,11 +5,17 @@ Gioco multiplayer in **100% italiano** ispirato a **Krillion Puffer Party** (pat
 **Gioca subito online:** https://edilipo.github.io/pesce-palla-party/
 
 ## Caratteristiche
-- **Database italiano massiccio** diviso in 4 livelli di rarità (`Comune +10`, `Non Comune +25`, `Raro +50`, `Leggendario +100`):
-  - **Luoghi** (`db_luoghi.js`): Città italiane, Stati del mondo, Capitali, Monumenti famosi, Regioni/Isole/Laghi/Monti d'Italia, Città estere.
-  - **Persone Famose & Personaggi** (`db_persone.js`): Personaggi storici, Cantanti italiani, Attori e registi, Sportivi, Scienziati/Scrittori, Cartoni/Disney, Anime/Manga, Videogiochi, Supereroi/Film/Serie TV.
-  - **Cultura Italiana & Classici** (`db_cultura.js`): Piatti tipici, Squadre di calcio, Animali, Frutta/verdura/ingredienti, Brand e marchi famosi.
-- **0ms di lag per turno:** validazione 100% locale con rimozione accenti/articoli, alias e fuzzy matching (Levenshtein).
+- **8 Pacchetti Tematici Lazy-Loaded & 250 Categorie** (`packs/manifest.js` + `pack_loader.js`) con caricamento istantaneo on-demand solo dei pacchetti selezionati:
+  - **Cose in un XXX & Generico** (`packs/pack_generico.js`, 50 categorie — mega-pacchetto featured): cose in un aeroporto, giardino, ospedale, cucina, ossa del corpo umano, malattie/patologie e 50 liste precise ordinate per rarità.
+  - **Cinema & Serie TV** (`packs/pack_cinema.js`, 40 categorie).
+  - **Geografia & Viaggi** (`packs/pack_geografia.js` + `db_world_cities.js` lazy, 35 categorie).
+  - **Sport: Calcio, NBA & Altri** (`packs/pack_sport.js`, 25 categorie).
+  - **Cartoni, Anime & Videogiochi** (`packs/pack_animazione.js`, 25 categorie).
+  - **Cibo, Cucina & Vita Quotidiana** (`packs/pack_cibo.js`, 25 categorie).
+  - **Musica, Celebrità & Brand** (`packs/pack_musica.js`, 25 categorie).
+  - **Natura, Animali, Scienza & Mitologia** (`packs/pack_natura.js`, 25 categorie).
+- **4 livelli di rarità** (`Comune +10`, `Non Comune +25`, `Raro +50`, `Leggendario +100`) con cura `+1 ❤️` opzionale sulle risposte Leggendarie.
+- **0ms di lag per turno:** validazione 100% locale con rimozione accenti/articoli, varianti trattino/connettori, alias, esclusioni di precisione e fuzzy matching controllato (Levenshtein).
 - **3 modalità di gioco:**
   - **Stanza Online (PeerJS WebRTC)** con codice da 4 lettere e link d'invito condivisibile su WhatsApp/Discord.
   - **Gioca contro i Bot** (con difficoltà e rarità diverse).
