@@ -1,16 +1,12 @@
-// PESCE PALLA PARTY — Controller UI Reef Circolare, Audio WebAPI, Bot Loop & Sync PeerJS
+// PESCE PALLA PARTY — Controller UI Reef Circolare, Lazy Theme Packs, Audio WebAPI, Bot Loop & Sync PeerJS
 (function () {
   'use strict';
 
   const E = window.PufferEngine;
   const CFG = E.GAME_CONFIG;
-
-  const allCategories = E.collectCategories([
-    window.PUFFER_DB_LUOGHI,
-    window.PUFFER_DB_PERSONE,
-    window.PUFFER_DB_CULTURA,
-  ]);
-  const dbIndex = E.buildCategoryIndex(allCategories, window.PUFFER_CITY_PACKS || null);
+  const Loader = window.PufferPackLoader;
+  const Manifest = Loader.getManifest();
+  const dbIndex = Loader.getRegistry();
 
   // =========================================================================
   // STATO LOCALE
@@ -23,14 +19,19 @@
   let role = 'local'; // 'host' | 'guest' | 'local'
   let matchState = null;
   let lobbyPlayers = [];
+  let selectedPackIds = new Set(Manifest.PACKS.map(p => p.id)); // Default: tutti i pacchetti del manifest
+  let catalogActivePack = E.THEME_PACKS.ALL;
+  let isLaunching = false;
+  let launchGeneration = 0;
+
   let tickTimer = null;
   let botTimer = null;
   let boomTimer = null;
   let lastBeatAt = 0;
   let lastTypingSentAt = 0;
   let clockOffsetMs = 0;
-  let seatCoordsMap = new Map(); // playerId -> { x, y } percentages inside #reef-arena
-  let lastAnswerBubbles = new Map(); // playerId -> { text, tier, until }
+  let seatCoordsMap = new Map();
+  let lastAnswerBubbles = new Map();
   let lastHandledFeedbackAt = 0;
 
   const $ = id => document.getElementById(id);
@@ -41,6 +42,14 @@
   const mem = {};
   function savePref(k, v) { try { localStorage.setItem(k, v); } catch { mem[k] = v; } }
   function loadPref(k, def) { try { return localStorage.getItem(k) ?? def; } catch { return mem[k] ?? def; } }
+
+  function escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
 
   // =========================================================================
   // WEB AUDIO SFX
@@ -99,7 +108,7 @@
   // =========================================================================
   // UI HELPERS & FX
   // =========================================================================
-  function toast(msg, ms = 2500) {
+  function toast(msg, ms = CFG.TOAST_DEFAULT_MS) {
     const el = $('toast');
     el.textContent = msg;
     el.classList.remove('hidden');
@@ -118,7 +127,7 @@
   function spawnBubbles() {
     const wrap = $('bubbles-bg');
     wrap.innerHTML = '';
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < CFG.BUBBLES_BG_COUNT; i++) {
       const b = document.createElement('div');
       const sz = 10 + Math.random() * 38;
       b.className = 'bubble';
@@ -155,7 +164,7 @@
     el.style.top = `${yPct}%`;
     el.style.borderColor = color;
     layer.appendChild(el);
-    setTimeout(() => el.remove(), 680);
+    setTimeout(() => el.remove(), CFG.FX_RIPPLE_MS);
   }
 
   function spawnScoreFloat(xPct, yPct, text, tier) {
@@ -167,16 +176,18 @@
     el.style.top = `${Math.max(10, yPct - 10)}%`;
     el.textContent = text;
     layer.appendChild(el);
-    setTimeout(() => el.remove(), 1100);
+    setTimeout(() => el.remove(), CFG.FX_SCORE_MS);
   }
 
   function spawnBurstParticles(xPct, yPct, type) {
     const layer = $('fx-layer');
     if (!layer) return;
-    const count = type === 'BOOM' ? 24 : (type === 'LEGGENDARIO' ? 18 : 12);
+    const count = type === 'BOOM'
+      ? CFG.FX_PARTICLES_BOOM
+      : (type === E.RARITY_TIERS.LEGGENDARIO ? CFG.FX_PARTICLES_LEGENDARY : CFG.FX_PARTICLES_RARE);
     const palette = type === 'BOOM'
       ? ['#ff5c8a', '#fb923c', '#fde047', '#ffffff', '#38bdf8']
-      : (type === 'LEGGENDARIO' ? ['#fde047', '#f59e0b', '#ffffff', '#fef08a'] : ['#c084fc', '#e9d5ff', '#38bdf8']);
+      : (type === E.RARITY_TIERS.LEGGENDARIO ? ['#fde047', '#f59e0b', '#ffffff', '#fef08a'] : ['#c084fc', '#e9d5ff', '#38bdf8']);
     for (let i = 0; i < count; i++) {
       const p = document.createElement('div');
       p.className = 'fx-particle';
@@ -188,7 +199,7 @@
       p.style.setProperty('--dx', `${Math.round(Math.cos(angle) * dist)}px`);
       p.style.setProperty('--dy', `${Math.round(Math.sin(angle) * dist)}px`);
       layer.appendChild(p);
-      setTimeout(() => p.remove(), 750);
+      setTimeout(() => p.remove(), CFG.FX_PARTICLE_MS);
     }
   }
 
@@ -198,7 +209,7 @@
     lastAnswerBubbles.set(fb.playerId, {
       text: `${fb.canonical} +${fb.points}`,
       tier: fb.tier,
-      until: Date.now() + 3000,
+      until: Date.now() + CFG.BUBBLE_DISPLAY_MS,
     });
     const pos = seatCoordsMap.get(fb.playerId) || { x: 50, y: 50 };
     const bonusTxt = fb.tier === E.RARITY_TIERS.LEGGENDARIO
@@ -211,11 +222,225 @@
     }
   }
 
+  // =========================================================================
+  // THEME PACK SELECTOR & CATALOG MODAL
+  // =========================================================================
+  function isAllPacksSelected() {
+    return selectedPackIds.size === Manifest.PACKS.length;
+  }
+
+  function persistPackSelection() {
+    const payload = isAllPacksSelected() ? [E.THEME_PACKS.ALL] : [...selectedPackIds];
+    savePref('pescepalla_packs', JSON.stringify(payload));
+  }
+
+  function loadSavedPackSelection() {
+    const raw = loadPref('pescepalla_packs', '');
+    if (!raw) return;
+    try {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) {
+        if (arr.includes(E.THEME_PACKS.ALL)) {
+          selectedPackIds = new Set(Manifest.PACKS.map(p => p.id));
+          return;
+        }
+        const valid = arr.filter(id => Boolean(Manifest.PACK_BY_ID[id]));
+        if (valid.length > 0) {
+          selectedPackIds = new Set(valid);
+        }
+      }
+    } catch {}
+  }
+
+  function getItalianPluralArticle(count) {
+    // In Italian, definite plural article before numerals starting with vowel sound (8, 11, 80-89, 800-899) is "gli"
+    const s = String(count);
+    return (s === '11' || s.startsWith('8')) ? 'gli' : 'i';
+  }
+
+  function updateDbStatsBadge() {
+    const stats = Loader.getPackStats();
+    const base = `📦 ${stats.packs.length} Pacchetti • ${stats.totalPlanned} Categorie (${stats.totalReady} pronte)`;
+    const loadedExtra = stats.loadedAnswersCount > 0
+      ? ` • ${stats.loadedAnswersCount.toLocaleString('it-IT')} risposte ⚡`
+      : ' • Caricamento Lazy ⚡';
+    $('db-stats-badge').textContent = base + loadedExtra;
+  }
+
+  function renderPackSelector() {
+    const stats = Loader.getPackStats();
+    const grid = $('pack-grid');
+    grid.innerHTML = '';
+
+    const allBtn = $('packs-select-all-btn');
+    allBtn.classList.toggle('active', isAllPacksSelected());
+
+    let selectedReady = 0;
+    let selectedPlanned = 0;
+    const regularPacks = stats.packs.filter(p => !p.featured);
+    const trailingFullPackId = (regularPacks.length % 2 === 1)
+      ? regularPacks[regularPacks.length - 1].id
+      : null;
+
+    stats.packs.forEach(p => {
+      const isSelected = selectedPackIds.has(p.id);
+      if (isSelected) {
+        selectedReady += p.readyCount;
+        selectedPlanned += p.targetCount;
+      }
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const isFullWidth = Boolean(p.featured) || p.id === trailingFullPackId;
+      btn.className = 'pack-chip'
+        + (p.featured ? ' pack-chip-mega' : '')
+        + (isFullWidth && !p.featured ? ' pack-chip-full' : '')
+        + (isSelected ? ' selected' : '');
+      btn.dataset.packId = p.id;
+      btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+      btn.title = `${p.name} — ${p.readyCount}/${p.targetCount} categorie pronte`;
+
+      const main = document.createElement('span');
+      main.className = 'pack-chip-main';
+      const icon = document.createElement('span');
+      icon.className = 'pack-chip-icon';
+      icon.textContent = p.icon;
+      const name = document.createElement('span');
+      name.className = 'pack-chip-name';
+      name.textContent = p.featured ? p.name : p.shortName;
+      main.appendChild(icon);
+      main.appendChild(name);
+
+      const meta = document.createElement('span');
+      meta.className = 'pack-chip-meta';
+      meta.textContent = `${p.readyCount}/${p.targetCount}${p.loaded ? '⚡' : ''}`;
+
+      btn.appendChild(main);
+      btn.appendChild(meta);
+      btn.onclick = () => togglePackSelection(p.id);
+      grid.appendChild(btn);
+    });
+
+    const catBtn = $('open-catalog-btn');
+    if (catBtn) catBtn.textContent = `📋 ${stats.totalPlanned} Categorie`;
+
+    const summary = $('pack-summary-line');
+    if (isAllPacksSelected()) {
+      const art = getItalianPluralArticle(stats.packs.length);
+      summary.textContent = `Attivi: Tutti ${art} ${stats.packs.length} pacchetti (${selectedReady} categorie pronte su ${selectedPlanned})`;
+    } else {
+      const names = stats.packs.filter(p => selectedPackIds.has(p.id)).map(p => p.shortName).join(', ');
+      summary.textContent = `Attivi (${selectedPackIds.size}): ${names} • ${selectedReady}/${selectedPlanned} pronte`;
+    }
+
+    updateDbStatsBadge();
+  }
+
+  function togglePackSelection(packId) {
+    if (selectedPackIds.has(packId)) {
+      if (selectedPackIds.size <= 1) {
+        toast('Seleziona almeno 1 pacchetto tematico!');
+        return;
+      }
+      selectedPackIds.delete(packId);
+    } else {
+      selectedPackIds.add(packId);
+    }
+    persistPackSelection();
+    renderPackSelector();
+  }
+
+  function selectAllPacks() {
+    selectedPackIds = new Set(Manifest.PACKS.map(p => p.id));
+    persistPackSelection();
+    renderPackSelector();
+  }
+
+  function renderCatalogModal() {
+    const stats = Loader.getPackStats();
+    $('catalog-title').textContent = `📋 CATALOGO ${stats.totalPlanned} CATEGORIE`;
+    $('catalog-subtitle').textContent = `${stats.packs.length} Pacchetti • ${stats.totalPlanned} Categorie (${stats.totalReady} pronte ora, ${stats.totalPlanned - stats.totalReady} dataset in costruzione)`;
+
+    const tabs = $('catalog-tabs');
+    tabs.innerHTML = '';
+    const allTab = document.createElement('button');
+    allTab.type = 'button';
+    allTab.className = 'mini-pill-btn' + (catalogActivePack === E.THEME_PACKS.ALL ? ' active' : '');
+    allTab.textContent = `🎲 Tutte (${stats.totalPlanned})`;
+    allTab.onclick = () => { catalogActivePack = E.THEME_PACKS.ALL; renderCatalogModal(); };
+    tabs.appendChild(allTab);
+
+    stats.packs.forEach(p => {
+      const tb = document.createElement('button');
+      tb.type = 'button';
+      tb.className = 'mini-pill-btn' + (catalogActivePack === p.id ? ' active' : '');
+      tb.textContent = `${p.icon} ${p.shortName} (${p.targetCount})`;
+      tb.onclick = () => { catalogActivePack = p.id; renderCatalogModal(); };
+      tabs.appendChild(tb);
+    });
+
+    const query = E.normalizeItalian($('catalog-search').value || '');
+    const listEl = $('catalog-list');
+    listEl.innerHTML = '';
+
+    const filtered = Manifest.CATEGORIES.filter(cat => {
+      if (catalogActivePack !== E.THEME_PACKS.ALL && cat.packId !== catalogActivePack) return false;
+      if (!query) return true;
+      const hay = E.normalizeItalian(`${cat.prompt} ${cat.dataSource} ${Manifest.PACK_BY_ID[cat.packId]?.name || ''}`);
+      return hay.includes(query);
+    });
+
+    if (filtered.length === 0) {
+      const empty = document.createElement('div');
+      empty.style.cssText = 'text-align:center;color:var(--text-dim);padding:20px;font-weight:800;';
+      empty.textContent = 'Nessuna categoria trovata per questa ricerca.';
+      listEl.appendChild(empty);
+      return;
+    }
+
+    filtered.forEach(cat => {
+      const pack = Manifest.PACK_BY_ID[cat.packId];
+      const isReady = cat.status === Manifest.DATASET_STATUS.READY;
+      const row = document.createElement('div');
+      row.className = 'catalog-row';
+
+      const main = document.createElement('div');
+      main.className = 'catalog-row-main';
+      const pr = document.createElement('div');
+      pr.className = 'catalog-row-prompt';
+      pr.textContent = `${cat.icon} ${cat.prompt}`;
+      const sub = document.createElement('div');
+      sub.className = 'catalog-row-sub';
+      sub.textContent = `${pack ? pack.name : cat.packId} • Fonte: ${cat.dataSource}`;
+      main.appendChild(pr);
+      main.appendChild(sub);
+
+      const badge = document.createElement('span');
+      badge.className = 'status-badge ' + (isReady ? 'ready' : 'pending');
+      badge.textContent = isReady ? '✅ Pronta' : '🔨 Dataset';
+
+      row.appendChild(main);
+      row.appendChild(badge);
+      listEl.appendChild(row);
+    });
+  }
+
+  function openCatalogModal() {
+    $('catalog-modal').classList.remove('hidden');
+    renderCatalogModal();
+  }
+
+  function closeCatalogModal() {
+    $('catalog-modal').classList.add('hidden');
+  }
+
   function readSettings() {
+    const packs = isAllPacksSelected() ? [E.THEME_PACKS.ALL] : [...selectedPackIds];
     return {
       startingHearts: Number($('set-hearts').value) || CFG.DEFAULT_HEARTS,
       safetyBufferSec: Number($('set-buffer').value) || (CFG.DEFAULT_SAFETY_BUFFER_MS / 1000),
-      categoryGroup: $('set-group').value || E.CATEGORY_GROUPS.ALL,
+      selectedPacks: packs,
+      categoryGroup: packs.length === 1 ? packs[0] : E.THEME_PACKS.ALL,
       legendaryHeals: $('set-leg-heal').checked,
     };
   }
@@ -262,6 +487,7 @@
   // LOBBY & WAITING ROOM
   // =========================================================================
   function goHome() {
+    launchGeneration += 1;
     clearLoops();
     if (window.PufferNet) window.PufferNet.destroy();
     role = 'local';
@@ -270,6 +496,7 @@
     lastAnswerBubbles.clear();
     $('top-room-chip').classList.add('hidden');
     $('lobby-error').textContent = '';
+    renderPackSelector();
     showScreen('lobby');
   }
 
@@ -299,8 +526,8 @@
     lobbyPlayers.forEach(p => {
       const card = document.createElement('div');
       card.className = 'wp-card';
-      card.innerHTML = `<span style="font-size:24px;">${p.emoji}</span>
-        <span>${p.name}${p.isHost ? ' 👑' : ''}${p.isBot ? ' 🤖' : ''}</span>`;
+      card.innerHTML = `<span style="font-size:24px;">${escapeHtml(p.emoji)}</span>
+        <span>${escapeHtml(p.name)}${p.isHost ? ' 👑' : ''}${p.isBot ? ' 🤖' : ''}</span>`;
       list.appendChild(card);
     });
   }
@@ -335,7 +562,7 @@
     $('lobby-error').textContent = '';
     const code = ($('join-code-input').value || '').trim().toUpperCase();
     if (code.length !== CFG.ROOM_CODE_LEN) {
-      $('lobby-error').textContent = 'Inserisci un codice di 4 caratteri!';
+      $('lobby-error').textContent = `Inserisci un codice di ${CFG.ROOM_CODE_LEN} caratteri!`;
       return;
     }
     if (!window.PufferNet.isAvailable()) {
@@ -386,7 +613,7 @@
     } else if (msg.type === 'TYPING' && matchState && matchState.phase === E.MATCH_PHASES.PLAYING) {
       const active = E.getActivePlayer(matchState);
       if (active && active.id === peerId) {
-        matchState.liveTyping = String(msg.text || '').slice(0, 40);
+        matchState.liveTyping = String(msg.text || '').slice(0, CFG.MAX_TYPING_PREVIEW_LEN);
         renderLiveTyping();
         window.PufferNet.broadcast({ type: 'TYPING', text: matchState.liveTyping });
       }
@@ -397,17 +624,29 @@
 
   function handleGuestDisconnected(peerId) {
     lobbyPlayers = lobbyPlayers.filter(p => p.id !== peerId);
-    if (matchState) {
-      const p = matchState.players.find(pl => pl.id === peerId);
-      if (p) {
-        p.alive = false;
-        p.hearts = 0;
-      }
-    }
     if (!matchState || matchState.phase === E.MATCH_PHASES.LOBBY) {
       renderWaitingRoom(window.PufferNet.getRoomCode(), false);
-    } else {
-      renderArena();
+      sendStateToGuests();
+      return;
+    }
+    if (matchState.phase === E.MATCH_PHASES.FINISHED) {
+      sendStateToGuests();
+      return;
+    }
+    const dc = E.handlePlayerDisconnect(matchState, peerId, Date.now());
+    if (dc.finished) {
+      clearTimeout(botTimer);
+      clearTimeout(boomTimer);
+      SFX.win();
+      if (role === 'host') window.PufferNet.broadcast({ type: 'SFX', name: 'win' });
+      sendStateToGuests();
+      renderResults();
+      return;
+    }
+    renderArena();
+    if (dc.wasActive) {
+      if (canIControlActive()) $('answer-input').focus();
+      scheduleBotIfActive();
     }
     sendStateToGuests();
   }
@@ -446,12 +685,12 @@
     }
   }
 
-  function onPlayBots() {
+  async function onPlayBots() {
     clearLoops();
     if (window.PufferNet) window.PufferNet.destroy();
     role = 'local';
     const me = getMyInfo();
-    const bots = CFG.BOT_ROSTER.slice(0, 3).map((b, i) => ({
+    const bots = CFG.BOT_ROSTER.slice(0, CFG.DEFAULT_BOT_COUNT).map((b, i) => ({
       id: `bot_${i}`,
       name: b.name,
       emoji: b.emoji,
@@ -460,7 +699,7 @@
       tierWeights: b.tierWeights,
     }));
     lobbyPlayers = [me, ...bots];
-    launchMatch(E.GAME_MODES.BOTS, 'BOT');
+    await launchMatch(E.GAME_MODES.BOTS, 'BOT', $('play-bots-btn'));
   }
 
   function onPassPhoneLobby() {
@@ -505,36 +744,79 @@
     renderWaitingRoom('LOCAL', true);
   }
 
-  function onStartFromWaiting() {
+  async function onStartFromWaiting() {
     if (lobbyPlayers.length < CFG.MIN_PLAYERS) {
-      toast('Servono almeno 2 giocatori (o aggiungi un Bot)!');
+      toast(`Servono almeno ${CFG.MIN_PLAYERS} giocatori (o aggiungi un Bot)!`);
       return;
     }
     const isPass = $('room-share-box').classList.contains('hidden');
     const mode = isPass ? E.GAME_MODES.PASS_PHONE : E.GAME_MODES.ONLINE;
     const code = isPass ? 'LOCAL' : (window.PufferNet.getRoomCode() || 'ROOM');
-    launchMatch(mode, code);
+    await launchMatch(mode, code, $('start-game-btn'));
   }
 
   // =========================================================================
-  // GAMEPLAY LOOP (HOST / LOCAL AUTHORITATIVE)
+  // GAMEPLAY LOOP (HOST / LOCAL AUTHORITATIVE, LAZY PACK LOADING)
   // =========================================================================
-  function launchMatch(mode, roomCode) {
-    clearLoops();
-    lastAnswerBubbles.clear();
-    lastHandledFeedbackAt = 0;
-    matchState = E.createMatchState({
-      players: lobbyPlayers,
-      settings: readSettings(),
-      roomCode,
-      mode,
-    });
-    E.startCategoryRound(matchState, dbIndex, Date.now());
-    showScreen('arena');
-    renderArena();
-    ensureTickLoop();
-    scheduleBotIfActive();
-    sendStateToGuests();
+  async function launchMatch(mode, roomCode, triggerBtn = null) {
+    if (isLaunching) return;
+    isLaunching = true;
+    const myGen = ++launchGeneration;
+    $('lobby-error').textContent = '';
+
+    const originalLabel = triggerBtn ? triggerBtn.textContent : '';
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.textContent = '⏳ Carico pacchetti...';
+    }
+
+    try {
+      const settings = readSettings();
+      const neededIds = Loader.resolveRequestedPackIds(settings.selectedPacks);
+      const anyUnloaded = neededIds.some(id => !Loader.isPackLoaded(id));
+
+      await Loader.loadPacks(settings.selectedPacks, prog => {
+        if (myGen !== launchGeneration) return;
+        if (anyUnloaded && triggerBtn) {
+          triggerBtn.textContent = `⏳ Pacchetti ${prog.done}/${prog.total}...`;
+        }
+      });
+
+      // Abort cleanly if the user left / navigated home while packs were downloading
+      if (myGen !== launchGeneration || lobbyPlayers.length < CFG.MIN_PLAYERS) {
+        renderPackSelector();
+        return;
+      }
+
+      renderPackSelector();
+
+      clearLoops();
+      lastAnswerBubbles.clear();
+      lastHandledFeedbackAt = 0;
+      matchState = E.createMatchState({
+        players: lobbyPlayers,
+        settings,
+        roomCode,
+        mode,
+      });
+      E.startCategoryRound(matchState, dbIndex, Date.now());
+      showScreen('arena');
+      renderArena();
+      ensureTickLoop();
+      scheduleBotIfActive();
+      sendStateToGuests();
+    } catch (err) {
+      if (myGen !== launchGeneration) return;
+      const msg = err?.message || 'Errore nel caricamento dei pacchetti.';
+      $('lobby-error').textContent = msg;
+      toast(msg);
+    } finally {
+      isLaunching = false;
+      if (triggerBtn) {
+        triggerBtn.disabled = false;
+        triggerBtn.textContent = originalLabel;
+      }
+    }
   }
 
   function canIControlActive() {
@@ -626,12 +908,12 @@
 
     const ans = E.pickBotAnswer(dbIndex, matchState, active);
     if (!ans) return;
-    const rem = Math.max(1200, matchState.fuseDeadlineMs - Date.now());
-    const maxWait = Math.min(CFG.BOT_MAX_DELAY_MS, Math.max(CFG.BOT_MIN_DELAY_MS, rem - 1600));
-    const delay = CFG.BOT_MIN_DELAY_MS + Math.random() * Math.max(200, maxWait - CFG.BOT_MIN_DELAY_MS);
+    const rem = Math.max(CFG.BOT_MIN_REMAINING_MS, matchState.fuseDeadlineMs - Date.now());
+    const maxWait = Math.min(CFG.BOT_MAX_DELAY_MS, Math.max(CFG.BOT_MIN_DELAY_MS, rem - CFG.BOT_SAFETY_MARGIN_MS));
+    const delay = CFG.BOT_MIN_DELAY_MS + Math.random() * Math.max(CFG.BOT_JITTER_FLOOR_MS, maxWait - CFG.BOT_MIN_DELAY_MS);
 
     let typed = 0;
-    const step = Math.max(85, Math.floor((delay * 0.68) / Math.max(1, ans.length)));
+    const step = Math.max(CFG.BOT_MIN_KEYSTROKE_MS, Math.floor((delay * CFG.BOT_TYPING_FRACTION) / Math.max(1, ans.length)));
     const typeBot = () => {
       if (!matchState || matchState.phase !== E.MATCH_PHASES.PLAYING) return;
       const cur = E.getActivePlayer(matchState);
@@ -643,10 +925,10 @@
       if (typed < ans.length) {
         botTimer = setTimeout(typeBot, step);
       } else {
-        botTimer = setTimeout(() => processTurnSubmission(active.id, ans), 240);
+        botTimer = setTimeout(() => processTurnSubmission(active.id, ans), CFG.BOT_SUBMIT_DELAY_MS);
       }
     };
-    botTimer = setTimeout(typeBot, 420);
+    botTimer = setTimeout(typeBot, CFG.BOT_INITIAL_THINK_MS);
   }
 
   function ensureTickLoop() {
@@ -660,7 +942,7 @@
 
       updatePufferVisual(urgency);
 
-      const beatGap = Math.max(165, 940 - urgency * 755);
+      const beatGap = Math.max(CFG.BEAT_MIN_GAP_MS, CFG.BEAT_BASE_GAP_MS - urgency * CFG.BEAT_URGENCY_RANGE_MS);
       if (now - lastBeatAt >= beatGap) {
         lastBeatAt = now;
         SFX.tick(urgency);
@@ -669,7 +951,7 @@
       if (role !== 'guest' && remaining <= 0) {
         triggerExplosion();
       }
-    }, 80);
+    }, CFG.TICK_INTERVAL_MS);
   }
 
   function triggerExplosion() {
@@ -696,7 +978,7 @@
     if (out.finished) {
       SFX.win();
       if (role === 'host') window.PufferNet.broadcast({ type: 'SFX', name: 'win' });
-      boomTimer = setTimeout(() => renderResults(), 1800);
+      boomTimer = setTimeout(() => renderResults(), CFG.RESULTS_DELAY_MS);
     } else {
       boomTimer = setTimeout(() => {
         $('boom-flash').classList.add('hidden');
@@ -717,15 +999,14 @@
     const svg = $('puffer-svg');
     const body = $('puffer-body');
     const sweat = $('puffer-sweat');
-    const scale = 0.86 + urgency * 0.44;
+    const scale = CFG.PUFFER_MIN_SCALE + urgency * CFG.PUFFER_SCALE_GROWTH;
     svg.style.transform = `scale(${scale.toFixed(3)})`;
-    // Giallo dorato -> Arancione caldo -> Rosso infuocato
     const r = 255;
     const g = Math.round(212 - urgency * 150);
     const b = Math.round(59 - urgency * 24);
     body.setAttribute('fill', `rgb(${r},${g},${b})`);
-    sweat.setAttribute('opacity', urgency > 0.5 ? '1' : '0');
-    svg.classList.toggle('danger-pulse', urgency > 0.72);
+    sweat.setAttribute('opacity', urgency > CFG.URGENCY_SWEAT_THRESHOLD ? '1' : '0');
+    svg.classList.toggle('danger-pulse', urgency > CFG.URGENCY_DANGER_THRESHOLD);
   }
 
   function renderLiveTyping() {
@@ -774,7 +1055,6 @@
     const players = matchState.players;
     const count = players.length;
 
-    // Ruota l'anello così il giocatore locale è sempre in basso al centro (ore 6)
     let anchorIdx = players.findIndex(p => p.id === myId);
     if (anchorIdx === -1) anchorIdx = 0;
 
@@ -813,11 +1093,11 @@
 
       const delay = (i * 0.37).toFixed(2);
       seat.innerHTML = `
-        <div class="${bubbleCls}" id="bubble-${p.id}">${bubbleText}</div>
-        <div class="seat-sprite" style="animation-delay:${delay}s;">${p.emoji}</div>
+        <div class="${bubbleCls}" id="bubble-${escapeHtml(p.id)}">${escapeHtml(bubbleText)}</div>
+        <div class="seat-sprite" style="animation-delay:${delay}s;">${escapeHtml(p.emoji)}</div>
         ${getPedestalSvg(isActive, !p.alive)}
         <div class="seat-label">
-          <div class="seat-name${p.id === myId ? ' is-me' : ''}">${p.name}${p.isBot ? ' 🤖' : ''}</div>
+          <div class="seat-name${p.id === myId ? ' is-me' : ''}">${escapeHtml(p.name)}${p.isBot ? ' 🤖' : ''}</div>
           <div class="seat-hearts">${renderHearts(p.hearts, p.maxHearts)}</div>
           <div class="seat-pts">${p.points} pt</div>
         </div>
@@ -856,13 +1136,12 @@
     const sub = $('answer-submit-btn');
     inp.disabled = !isMyTurn;
     sub.disabled = !isMyTurn;
-    inp.placeholder = isMyTurn ? 'Scrivi una risposta e premi Invio...' : `Aspetta il turno di ${active?.name || '...'}`;
+    inp.placeholder = isMyTurn ? 'Scrivi una risposta...' : `Aspetta il turno di ${active?.name || '...'}`;
 
     renderPlayersRing(active);
     positionPufferToward(active ? active.id : null);
     triggerAcceptedFx(matchState.lastFeedback);
 
-    // Feedback line
     const fb = $('feedback-line');
     const ov = $('host-override-btn');
     if (matchState.lastFeedback) {
@@ -884,10 +1163,11 @@
     const canOverride = role !== 'guest' && matchState.lastRejected && matchState.phase === E.MATCH_PHASES.PLAYING;
     ov.classList.toggle('hidden', !canOverride);
     if (canOverride) {
-      ov.textContent = `✅ Accetta "${matchState.lastRejected.text}" (+50 Raro)`;
+      const ovPts = CFG.RARITY_POINTS[CFG.HOST_OVERRIDE_TIER];
+      const ovLbl = CFG.RARITY_LABELS[CFG.HOST_OVERRIDE_TIER];
+      ov.textContent = `✅ Accetta "${matchState.lastRejected.text}" (+${ovPts} ${ovLbl})`;
     }
 
-    // Used answers rarity pills
     $('used-count').textContent = matchState.usedAnswers.length;
     const pills = $('used-pills');
     pills.innerHTML = '';
@@ -911,7 +1191,7 @@
     if (matchState.rarestAnswer) {
       const ra = matchState.rarestAnswer;
       rc.className = `rarest-card tier-${ra.tier}`;
-      rc.innerHTML = `💎 RISPOSTA PIÙ RARA: <b>${ra.canonical}</b> (${CFG.RARITY_LABELS[ra.tier]} +${ra.points}) — <i>${ra.playerName}</i>`;
+      rc.innerHTML = `💎 RISPOSTA PIÙ RARA: <b>${escapeHtml(ra.canonical)}</b> (${escapeHtml(CFG.RARITY_LABELS[ra.tier])} +${ra.points}) — <i>${escapeHtml(ra.playerName)}</i>`;
     } else {
       rc.className = 'rarest-card hidden';
     }
@@ -921,7 +1201,7 @@
     standings.forEach((p, idx) => {
       const tr = document.createElement('tr');
       if (idx === 0) tr.className = 'first';
-      tr.innerHTML = `<td>${idx + 1}</td><td>${p.emoji} ${p.name}</td><td>${p.points} pt</td><td>${renderHearts(p.hearts, p.maxHearts)}</td><td>${p.answersCount}</td>`;
+      tr.innerHTML = `<td>${idx + 1}</td><td>${escapeHtml(p.emoji)} ${escapeHtml(p.name)}</td><td>${p.points} pt</td><td>${renderHearts(p.hearts, p.maxHearts)}</td><td>${p.answersCount}</td>`;
       tbody.appendChild(tr);
     });
 
@@ -933,7 +1213,8 @@
   // =========================================================================
   function init() {
     spawnBubbles();
-    $('db-stats-badge').textContent = `📚 ${dbIndex.list.length} Categorie • ${dbIndex.totalCanonical.toLocaleString('it-IT')} Risposte Italiane Tiered!`;
+    loadSavedPackSelection();
+    renderPackSelector();
 
     const savedNick = loadPref('pescepalla_nick', '');
     if (savedNick) $('nick-input').value = savedNick;
@@ -953,11 +1234,10 @@
       ag.appendChild(b);
     });
 
-    // Auto-fill ?room=XXXX from invite URL
     const params = new URLSearchParams(window.location.search);
     const roomParam = params.get('room');
     if (roomParam) {
-      $('join-code-input').value = roomParam.toUpperCase().slice(0, 4);
+      $('join-code-input').value = roomParam.toUpperCase().slice(0, CFG.ROOM_CODE_LEN);
       toast(`Codice stanza ${roomParam.toUpperCase()} precompilato! Premi ENTRA.`);
     }
 
@@ -969,6 +1249,19 @@
       $('sound-btn').textContent = sfxOn ? '🔊 Audio' : '🔇 Muto';
     };
 
+    $('packs-select-all-btn').onclick = selectAllPacks;
+    $('open-catalog-btn').onclick = openCatalogModal;
+    $('close-catalog-btn').onclick = closeCatalogModal;
+    $('catalog-modal').addEventListener('click', e => {
+      if (e.target === $('catalog-modal')) closeCatalogModal();
+    });
+    $('catalog-search').addEventListener('input', renderCatalogModal);
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && !$('catalog-modal').classList.contains('hidden')) {
+        closeCatalogModal();
+      }
+    });
+
     $('create-room-btn').onclick = onCreateOnlineRoom;
     $('join-room-btn').onclick = onJoinOnlineRoom;
     $('play-bots-btn').onclick = onPlayBots;
@@ -978,7 +1271,7 @@
     $('start-game-btn').onclick = onStartFromWaiting;
     $('play-again-btn').onclick = () => {
       if (role === 'guest') return;
-      launchMatch(matchState.mode, matchState.roomCode);
+      launchMatch(matchState.mode, matchState.roomCode, $('play-again-btn'));
     };
 
     $('copy-link-btn').onclick = async () => {
