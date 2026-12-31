@@ -5,11 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Pesce Palla Party 🐡 — Trivia Multiplayer in Italiano</title>
   <meta name="description" content="Sfida i tuoi amici al gioco del pesce palla esplosivo in italiano! 8 Pacchetti Tematici, 250 categorie accurate, risposte rare e zero lag.">
-  <link rel="stylesheet" href="styles.css?v=20261231-v12">
+  <link rel="stylesheet" href="styles.css?v=20261231-v13">
 </head>
 <body>
   <div class="caustics"></div>
   <div class="bubbles" id="bubbles-bg"></div>
+  <div id="turn-edge-glow" aria-hidden="true"></div>
+  <div id="screen-flash" aria-hidden="true"></div>
 
   <header id="topbar">
     <div class="brand" id="brand-home" title="Torna alla Lobby">
@@ -151,6 +153,7 @@
 
       <!-- COMPACT HUD SHOWN AUTOMATICALLY WHEN MOBILE KEYBOARD IS OPEN -->
       <div id="kb-live-strip" aria-live="polite">
+        <div id="kb-fx-layer" aria-hidden="true"></div>
         <div class="kb-fuse-row" id="kb-puffer-pill">
           <span class="kb-puffer-emoji" id="kb-puffer-emoji">🐡</span>
           <div class="kb-fuse-track"><div class="kb-fuse-fill" id="kb-fuse-fill"></div></div>
@@ -302,10 +305,10 @@
   <!-- PeerJS per stanze online senza server/database -->
   <script defer src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <!-- Solo manifest + motore al primo caricamento (~40KB): gli 8 pacchetti si caricano lazy on-demand! -->
-  <script defer src="packs/manifest.js?v=20261231-v12"></script>
-  <script defer src="engine.js?v=20261231-v12"></script>
-  <script defer src="pack_loader.js?v=20261231-v12"></script>
-  <script defer src="net.js?v=20261231-v12"></script>
-  <script defer src="app.js?v=20261231-v12"></script>
+  <script defer src="packs/manifest.js?v=20261231-v13"></script>
+  <script defer src="engine.js?v=20261231-v13"></script>
+  <script defer src="pack_loader.js?v=20261231-v13"></script>
+  <script defer src="net.js?v=20261231-v13"></script>
+  <script defer src="app.js?v=20261231-v13"></script>
 </body>
 </html>
