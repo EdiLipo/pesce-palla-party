@@ -37,6 +37,7 @@
   let seatCoordsMap = new Map();
   let lastAnswerBubbles = new Map();
   let lastHandledFeedbackAt = 0;
+  let lastHandledRejectedAt = 0;
 
   const $ = id => document.getElementById(id);
 
@@ -113,7 +114,14 @@
         tone(480, 0.09, 'sine', 0.08, 660);
       }
     },
-    buzz: () => tone(165, 0.18, 'sawtooth', 0.09, 105),
+    myTurn: () => {
+      tone(587, 0.08, 'triangle', 0.09);
+      setTimeout(() => tone(880, 0.14, 'sine', 0.11), 70);
+    },
+    buzz: () => {
+      tone(165, 0.16, 'sawtooth', 0.11, 105);
+      setTimeout(() => tone(125, 0.18, 'sawtooth', 0.1, 88), 90);
+    },
     boom: () => {
       tone(150, 0.35, 'sawtooth', 0.16, 42);
       setTimeout(() => tone(95, 0.42, 'square', 0.14, 34), 60);
@@ -240,6 +248,46 @@
     if (fb.extraHeart || fb.tier === E.RARITY_TIERS.RARO || fb.tier === E.RARITY_TIERS.LEGGENDARIO) {
       spawnBurstParticles(pos.x, pos.y, fb.extraHeart ? E.RARITY_TIERS.LEGGENDARIO : fb.tier);
     }
+    triggerDockFlash('ok');
+    spawnKbFloat(bonusTxt, fb.tier);
+  }
+
+  function triggerDockFlash(kind) {
+    const dock = $('input-dock');
+    const flash = $('screen-flash');
+    if (dock) {
+      dock.classList.remove('dock-err', 'dock-ok');
+      void dock.offsetWidth;
+      dock.classList.add(kind === 'err' ? 'dock-err' : 'dock-ok');
+    }
+    if (flash && kind === 'err') {
+      flash.classList.remove('flash-err');
+      void flash.offsetWidth;
+      flash.classList.add('flash-err');
+    }
+  }
+
+  function triggerRejectedFx(fb) {
+    if (!fb || (fb.type !== 'INVALID' && fb.type !== 'DUPLICATE' && fb.type !== 'EMPTY')) return;
+    if (fb.at === lastHandledRejectedAt) return;
+    lastHandledRejectedAt = fb.at;
+    const form = $('answer-form');
+    if (form) {
+      form.classList.remove('shake');
+      void form.offsetWidth;
+      form.classList.add('shake');
+    }
+    triggerDockFlash('err');
+  }
+
+  function spawnKbFloat(text, tier) {
+    const layer = $('kb-fx-layer');
+    if (!layer) return;
+    const el = document.createElement('div');
+    el.className = `kb-float-badge tier-${tier}`;
+    el.textContent = text;
+    layer.appendChild(el);
+    setTimeout(() => el.remove(), CFG.FX_SCORE_MS);
   }
 
   // =========================================================================
@@ -520,7 +568,7 @@
     $('top-room-chip').classList.add('hidden');
     $('lobby-error').textContent = '';
     renderPackSelector();
-    document.body.classList.remove('keyboard-open');
+    document.body.classList.remove('keyboard-open', 'my-turn');
     showScreen('lobby');
   }
 
@@ -1248,6 +1296,12 @@
       lastRenderedCategoryId = matchState.categoryId;
       prewriteDraft = '';
       inp.value = '';
+      const banner = document.querySelector('.category-banner');
+      if (banner) {
+        banner.classList.remove('banner-pop');
+        void banner.offsetWidth;
+        banner.classList.add('banner-pop');
+      }
     } else if (canPrewrite && !inp.value && prewriteDraft) {
       inp.value = prewriteDraft;
     }
@@ -1285,7 +1339,11 @@
       inp.placeholder = 'Sei stato eliminato';
     }
 
-    if (isMyTurn && !wasMyTurnRendered && matchState.phase === E.MATCH_PHASES.PLAYING) {
+    const isMyActiveTurn = isMyTurn && matchState.phase === E.MATCH_PHASES.PLAYING;
+    document.body.classList.toggle('my-turn', isMyActiveTurn);
+
+    if (isMyActiveTurn && !wasMyTurnRendered) {
+      SFX.myTurn();
       if (!inp.value && prewriteDraft) inp.value = prewriteDraft;
       try {
         inp.focus({ preventScroll: true });
@@ -1298,12 +1356,13 @@
       if (window.scrollY > 0) window.scrollTo(0, 0);
       if (inp.value.trim()) onTypingInput();
     }
-    wasMyTurnRendered = isMyTurn && matchState.phase === E.MATCH_PHASES.PLAYING;
+    wasMyTurnRendered = isMyActiveTurn;
 
     renderPlayersRing(active);
     renderKbLiveStrip(active);
     positionPufferToward(active ? active.id : null);
     triggerAcceptedFx(matchState.lastFeedback);
+    triggerRejectedFx(matchState.lastFeedback);
     syncKeyboardViewport();
 
     const fb = $('feedback-line');
@@ -1338,6 +1397,7 @@
   function renderResults() {
     clearLoops();
     if (!matchState) return;
+    document.body.classList.remove('keyboard-open', 'my-turn');
     showScreen('results');
     const standings = E.getStandings(matchState);
     const winner = standings[0];
