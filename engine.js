@@ -57,6 +57,8 @@
     MIN_FUZZY_LEN_2: 9,
     FUZZY_DIST_1: 1,
     FUZZY_DIST_2: 2,
+    FUZZY_POOL_LIMIT: 2500,
+    BOT_SAMPLE_CAP_PER_TIER: 120,
     BOT_MIN_DELAY_MS: 1400,
     BOT_MAX_DELAY_MS: 4400,
     BOT_ROSTER: Object.freeze([
@@ -164,12 +166,47 @@
     return out;
   }
 
-  function buildCategoryIndex(categories) {
+  function buildCategoryIndex(categories, compactPacks = null) {
     const indexById = new Map();
     const list = [];
     const seenById = new Map();
     let totalCanonical = 0;
     let totalAliases = 0;
+
+    function ingestLine(rawItem, tierEnum, exactMap, byTier, seenCanonicalNorm, searchTerms, fuzzyTerms, addToFuzzy) {
+      if (typeof rawItem !== 'string' || !rawItem.trim()) return false;
+      const parts = rawItem.split('|');
+      const canonical = parts[0].trim();
+      const canonicalNorm = normalizeItalian(canonical);
+      if (!canonicalNorm || seenCanonicalNorm.has(canonicalNorm)) return false;
+      seenCanonicalNorm.add(canonicalNorm);
+
+      const entry = {
+        canonical,
+        canonicalNorm,
+        tier: tierEnum,
+        points: GAME_CONFIG.RARITY_POINTS[tierEnum],
+      };
+      byTier[tierEnum].push(entry);
+      totalCanonical += 1;
+
+      for (let i = 0; i < parts.length; i++) {
+        const rawPart = parts[i].trim();
+        if (!rawPart) continue;
+        const norm = normalizeItalian(rawPart);
+        if (!norm) continue;
+        if (!exactMap.has(norm)) {
+          exactMap.set(norm, entry);
+          const pair = { norm, entry };
+          searchTerms.push(pair);
+          if (addToFuzzy && fuzzyTerms.length < GAME_CONFIG.FUZZY_POOL_LIMIT) {
+            fuzzyTerms.push(pair);
+          }
+          if (i > 0) totalAliases += 1;
+        }
+      }
+      return true;
+    }
 
     for (const cat of categories) {
       const exactMap = new Map(); // norm -> entry
@@ -181,35 +218,26 @@
       };
       const seenCanonicalNorm = new Set();
       const searchTerms = []; // { norm, entry }
+      const fuzzyTerms = []; // bounded high-signal terms for fast typo tolerance
 
+      // 1) Ingest curated tier arrays (always included in fuzzyTerms up to limit)
       for (const [rawKey, tierEnum] of Object.entries(GAME_CONFIG.TIER_KEY_MAP)) {
         const items = (cat.tiers && Array.isArray(cat.tiers[rawKey])) ? cat.tiers[rawKey] : [];
         for (const rawItem of items) {
-          if (typeof rawItem !== 'string' || !rawItem.trim()) continue;
-          const parts = rawItem.split('|').map(p => p.trim()).filter(Boolean);
-          if (parts.length === 0) continue;
-          const canonical = parts[0];
-          const canonicalNorm = normalizeItalian(canonical);
-          if (!canonicalNorm || seenCanonicalNorm.has(canonicalNorm)) continue;
-          seenCanonicalNorm.add(canonicalNorm);
+          ingestLine(rawItem, tierEnum, exactMap, byTier, seenCanonicalNorm, searchTerms, fuzzyTerms, true);
+        }
+      }
 
-          const entry = {
-            canonical,
-            canonicalNorm,
-            tier: tierEnum,
-            points: GAME_CONFIG.RARITY_POINTS[tierEnum],
-          };
-          byTier[tierEnum].push(entry);
-          totalCanonical += 1;
-
-          for (let i = 0; i < parts.length; i++) {
-            const norm = normalizeItalian(parts[i]);
-            if (!norm) continue;
-            if (!exactMap.has(norm)) {
-              exactMap.set(norm, entry);
-              searchTerms.push({ norm, entry });
-              if (i > 0) totalAliases += 1;
-            }
+      // 2) Ingest compact newline-delimited external packs (e.g., GeoNames cities)
+      const packObj = (compactPacks && cat.compactPackKey) ? compactPacks[cat.compactPackKey] : null;
+      if (packObj) {
+        for (const [rawKey, tierEnum] of Object.entries(GAME_CONFIG.TIER_KEY_MAP)) {
+          const blob = packObj[rawKey];
+          if (typeof blob !== 'string' || !blob) continue;
+          const allowFuzzy = (tierEnum === RARITY_TIERS.COMUNE || tierEnum === RARITY_TIERS.NON_COMUNE);
+          const lines = blob.split('\n');
+          for (let i = 0; i < lines.length; i++) {
+            ingestLine(lines[i], tierEnum, exactMap, byTier, seenCanonicalNorm, searchTerms, fuzzyTerms, allowFuzzy);
           }
         }
       }
@@ -222,6 +250,7 @@
         exactMap,
         byTier,
         searchTerms,
+        fuzzyTerms,
         canonicalCount: seenCanonicalNorm.size,
       };
       indexById.set(cat.id, built);
@@ -257,6 +286,9 @@
           if (!target.exactMap.has(term.norm)) {
             target.exactMap.set(term.norm, entry);
             target.searchTerms.push({ norm: term.norm, entry });
+            if (target.fuzzyTerms.length < GAME_CONFIG.FUZZY_POOL_LIMIT) {
+              target.fuzzyTerms.push({ norm: term.norm, entry });
+            }
           }
         }
 
@@ -284,7 +316,8 @@
       if (maxDist > 0) {
         let bestDist = maxDist + 1;
         let bestEntry = null;
-        for (const item of categoryIndexObj.searchTerms) {
+        const fuzzyPool = categoryIndexObj.fuzzyTerms || categoryIndexObj.searchTerms;
+        for (const item of fuzzyPool) {
           if (Math.abs(item.norm.length - norm.length) > maxDist) continue;
           const d = levenshtein(norm, item.norm);
           if (d <= maxDist && d < bestDist) {
@@ -631,7 +664,16 @@
     ];
 
     for (const tier of searchOrder) {
-      const candidates = cat.byTier[tier].filter(e => !usedSet.has(e.canonicalNorm));
+      const tierList = cat.byTier[tier];
+      const cap = Math.min(tierList.length, GAME_CONFIG.BOT_SAMPLE_CAP_PER_TIER);
+      const headCandidates = [];
+      for (let i = 0; i < cap; i++) {
+        if (!usedSet.has(tierList[i].canonicalNorm)) headCandidates.push(tierList[i]);
+      }
+      if (headCandidates.length > 0) {
+        return headCandidates[Math.floor(rng() * headCandidates.length)].canonical;
+      }
+      const candidates = tierList.filter(e => !usedSet.has(e.canonicalNorm));
       if (candidates.length > 0) {
         return candidates[Math.floor(rng() * candidates.length)].canonical;
       }
