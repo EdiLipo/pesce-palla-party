@@ -10,7 +10,7 @@
     window.PUFFER_DB_PERSONE,
     window.PUFFER_DB_CULTURA,
   ]);
-  const dbIndex = E.buildCategoryIndex(allCategories);
+  const dbIndex = E.buildCategoryIndex(allCategories, window.PUFFER_CITY_PACKS || null);
 
   // =========================================================================
   // STATO LOCALE
@@ -768,7 +768,7 @@
   // =========================================================================
   function init() {
     spawnBubbles();
-    $('db-stats-badge').textContent = `📚 ${dbIndex.list.length} Categorie • ${dbIndex.totalCanonical} Risposte Italiane Tiered!`;
+    $('db-stats-badge').textContent = `📚 ${dbIndex.list.length} Categorie • ${dbIndex.totalCanonical.toLocaleString('it-IT')} Risposte Italiane Tiered!`;
 
     const savedNick = loadPref('pescepalla_nick', '');
     if (savedNick) $('nick-input').value = savedNick;
