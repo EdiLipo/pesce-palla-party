@@ -1176,7 +1176,7 @@
     if (isMyTurn) {
       inp.placeholder = 'Scrivi una risposta...';
     } else if (canPrewrite) {
-      inp.placeholder = 'Prepara la risposta (poi premi Invio)...';
+      inp.placeholder = 'Scrivi in anticipo...';
     } else if (matchState.phase === E.MATCH_PHASES.BOOM) {
       inp.placeholder = 'Attendi il prossimo round...';
     } else {
@@ -1193,6 +1193,7 @@
       if (inp.value) {
         try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch {}
       }
+      if (window.scrollY > 0) window.scrollTo(0, 0);
       if (inp.value.trim()) onTypingInput();
     }
     wasMyTurnRendered = isMyTurn && matchState.phase === E.MATCH_PHASES.PLAYING;
