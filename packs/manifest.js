@@ -433,7 +433,10 @@
     }, {})
   );
 
+  const ASSET_VERSION = '20261231-s1b';
+
   const manifest = Object.freeze({
+    ASSET_VERSION,
     PACK_IDS,
     DATASET_STATUS,
     PACKS,
