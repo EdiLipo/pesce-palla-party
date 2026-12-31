@@ -58,7 +58,29 @@
     BUBBLE_DISPLAY_MS: 3000,
     TOAST_DEFAULT_MS: 2500,
     PACK_LOAD_TIMEOUT_MS: 45000,
-    JOIN_ROOM_TIMEOUT_MS: 9000,
+    JOIN_ROOM_TIMEOUT_MS: 12000,
+    JOIN_ROOM_RETRY_COUNT: 1,
+    JOIN_ROOM_RETRY_DELAY_MS: 800,
+    ICE_SERVERS: Object.freeze([
+      Object.freeze({ urls: 'stun:stun.l.google.com:19302' }),
+      Object.freeze({ urls: 'stun:stun1.l.google.com:19302' }),
+      Object.freeze({ urls: 'stun:stun.cloudflare.com:3478' }),
+      Object.freeze({
+        urls: 'turn:openrelay.metered.ca:80',
+        username: 'openrelayproject',
+        credential: 'openrelayproject',
+      }),
+      Object.freeze({
+        urls: 'turn:openrelay.metered.ca:443',
+        username: 'openrelayproject',
+        credential: 'openrelayproject',
+      }),
+      Object.freeze({
+        urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+        username: 'openrelayproject',
+        credential: 'openrelayproject',
+      }),
+    ]),
     SURVIVOR_BONUS_POINTS: 150,
     HOST_OVERRIDE_TIER: RARITY_TIERS.RARO,
     ROOM_CODE_LEN: 4,
@@ -72,10 +94,14 @@
     MIN_ENGLISH_THE_REMAINDER_LEN: 3,
     MIN_PAREN_STRIP_LEN: 3,
     MIN_HYPHEN_JOIN_LEN: 3,
-    MIN_FUZZY_LEN_1: 7,
-    MIN_FUZZY_LEN_2: 11,
+    MIN_FUZZY_LEN_1: 5,
+    MIN_FUZZY_LEN_2: 9,
+    MIN_FUZZY_LEN_3: 13,
+    MIN_PARTIAL_TOKEN_LEN: 4,
+    MIN_PHONETIC_LEN: 5,
     FUZZY_DIST_1: 1,
     FUZZY_DIST_2: 2,
+    FUZZY_DIST_3: 3,
     LEVENSHTEIN_ABORT_SENTINEL: 99,
     FUZZY_POOL_LIMIT: 2500,
     URGENCY_SWEAT_THRESHOLD: 0.5,
@@ -239,14 +265,64 @@
     return out;
   }
 
-  function levenshtein(a, b) {
+  const GENERIC_PARTIAL_TOKENS = new Set([
+    'new', 'old', 'san', 'santa', 'santo', 'saint', 'monte', 'porto', 'villa', 'rio',
+    'la', 'el', 'los', 'las', 'de', 'di', 'da', 'del', 'della', 'delle', 'dei', 'degli',
+    'the', 'of', 'and', 'for', 'in', 'on', 'at', 'to', 'by', 'with', 'non', 'con', 'per',
+    'mr', 'mrs', 'ms', 'dr', 'prof', 'sir', 'king', 'queen', 'prince', 'princess',
+    'fc', 'ac', 'sc', 'cd', 'cf', 'as', 'ss', 'us', 'rc', 'united', 'city', 'town',
+    'club', 'team', 'real', 'inter', 'sporting', 'atletico', 'dinamo',
+    'red', 'blue', 'black', 'white', 'green', 'yellow', 'gold', 'silver',
+    'star', 'stars', 'super', 'big', 'little', 'mini', 'mega', 'max',
+    'man', 'men', 'woman', 'boy', 'girl', 'young', 'baby', 'kid',
+    'lord', 'lady', 'captain', 'capitan', 'cap', 'general', 'doctor', 'dottor',
+    'padre', 'madre', 'fratello', 'sorella', 'zio', 'zia', 'nonno', 'nonna',
+    're', 'regina', 'principe', 'principessa', 'san', 'via', 'corso', 'piazza',
+  ]);
+
+  function phoneticKey(raw) {
+    if (typeof raw !== 'string') return '';
+    return raw
+      .replace(/ph/g, 'f')
+      .replace(/ck/g, 'k')
+      .replace(/qu/g, 'k')
+      .replace(/ch/g, 'k')
+      .replace(/sh/g, 's')
+      .replace(/c([eiy])/g, 's$1')
+      .replace(/g([eiy])/g, 'j$1')
+      .replace(/y/g, 'i')
+      .replace(/w/g, 'v')
+      .replace(/x/g, 'ks')
+      .replace(/([a-z0-9])\1+/g, '$1');
+  }
+
+  const NO_PARTIAL_TOKEN_ID_PATTERNS = [
+    /^malattie/,
+    /citta/,
+    /capitali/,
+    /^stati_/,
+    /comuni/,
+    /regioni/,
+    /nazioni/,
+    /elementi_chimici/,
+  ];
+
+  function allowsPartialTokenForCategory(cat) {
+    if (!cat) return false;
+    if (typeof cat.allowPartialToken === 'boolean') return cat.allowPartialToken;
+    const id = String(cat.id || '');
+    return !NO_PARTIAL_TOKEN_ID_PATTERNS.some(re => re.test(id));
+  }
+
+  function levenshtein(a, b, maxAllowed = GAME_CONFIG.FUZZY_DIST_3) {
     if (a === b) return 0;
     const m = a.length;
     const n = b.length;
     if (m === 0) return n;
     if (n === 0) return m;
-    const maxAllowed = GAME_CONFIG.FUZZY_DIST_2;
     if (Math.abs(m - n) > maxAllowed) return GAME_CONFIG.LEVENSHTEIN_ABORT_SENTINEL;
+    // Optimal string alignment (Damerau-Levenshtein): adjacent transpositions cost 1
+    let prevPrev = null;
     let prev = new Array(n + 1);
     let curr = new Array(n + 1);
     for (let j = 0; j <= n; j++) prev[j] = j;
@@ -255,18 +331,23 @@
       let minRow = curr[0];
       for (let j = 1; j <= n; j++) {
         const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-        curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
-        if (curr[j] < minRow) minRow = curr[j];
+        let val = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+        if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+          val = Math.min(val, prevPrev[j - 2] + 1);
+        }
+        curr[j] = val;
+        if (val < minRow) minRow = val;
       }
       if (minRow > maxAllowed) return GAME_CONFIG.LEVENSHTEIN_ABORT_SENTINEL;
-      const tmp = prev;
+      prevPrev = prev;
       prev = curr;
-      curr = tmp;
+      curr = new Array(n + 1);
     }
     return prev[n];
   }
 
   function maxAllowedTypos(len) {
+    if (len >= GAME_CONFIG.MIN_FUZZY_LEN_3) return GAME_CONFIG.FUZZY_DIST_3;
     if (len >= GAME_CONFIG.MIN_FUZZY_LEN_2) return GAME_CONFIG.FUZZY_DIST_2;
     if (len >= GAME_CONFIG.MIN_FUZZY_LEN_1) return GAME_CONFIG.FUZZY_DIST_1;
     return 0;
@@ -437,6 +518,7 @@
         prompt: cat.prompt,
         icon: cat.icon || '🐡',
         allowFuzzy: policy.allowFuzzy,
+        allowPartialToken: allowsPartialTokenForCategory(cat),
         allowEnglishArticleStrip: policy.allowEnglishArticleStrip,
         excludeNorms,
         exactMap: new Map(),
@@ -541,17 +623,44 @@
     }
     let fuzzy = false;
 
-    // 2. Fuzzy Levenshtein fallback (when permitted by category policy)
+    // 2. Smart token / partial-word match & fuzzy Damerau-Levenshtein + phonetic fallback
     const canFuzzy = categoryIndexObj.allowFuzzy !== false;
     if (!hit && canFuzzy) {
+      const fuzzyPool = categoryIndexObj.fuzzyTerms || categoryIndexObj.searchTerms;
       const maxDist = maxAllowedTypos(norm.length);
-      if (maxDist > 0) {
+      const inputTokens = norm.split(' ').filter(Boolean);
+
+      // 2a. Partial-word token match (e.g. "homer" -> "Homer Simpson", "flanders" -> "Ned Flanders")
+      const canPartialToken = categoryIndexObj.allowPartialToken !== false;
+      if (canPartialToken && inputTokens.length === 1 && norm.length >= GAME_CONFIG.MIN_PARTIAL_TOKEN_LEN && !GENERIC_PARTIAL_TOKENS.has(norm)) {
+        let bestUnused = null;
+        let bestUsed = null;
+        for (const item of categoryIndexObj.searchTerms) {
+          if (!item.norm.includes(' ')) continue;
+          const tokens = item.norm.split(' ');
+          if (tokens.includes(norm)) {
+            if (!used.has(item.entry.canonicalNorm)) {
+              if (!bestUnused || GAME_CONFIG.RARITY_RANK[item.entry.tier] < GAME_CONFIG.RARITY_RANK[bestUnused.tier]) {
+                bestUnused = item.entry;
+              }
+            } else if (!bestUsed) {
+              bestUsed = item.entry;
+            }
+          }
+        }
+        if (bestUnused || bestUsed) {
+          hit = bestUnused || bestUsed;
+          fuzzy = true;
+        }
+      }
+
+      // 2b. Full-string Damerau-Levenshtein (handles swapped letters, missing/extra letters)
+      if (!hit && maxDist > 0) {
         let bestDist = maxDist + 1;
         let bestEntry = null;
-        const fuzzyPool = categoryIndexObj.fuzzyTerms || categoryIndexObj.searchTerms;
         for (const item of fuzzyPool) {
           if (Math.abs(item.norm.length - norm.length) > maxDist) continue;
-          const d = levenshtein(norm, item.norm);
+          const d = levenshtein(norm, item.norm, maxDist);
           if (d <= maxDist && d < bestDist) {
             bestDist = d;
             bestEntry = item.entry;
@@ -561,6 +670,47 @@
         if (bestEntry) {
           hit = bestEntry;
           fuzzy = true;
+        }
+      }
+
+      // 2c. Phonetic / double-letter squash match (e.g. "spageti" -> "spaghetti", "barcelona" -> "barcellona")
+      if (!hit && norm.length >= GAME_CONFIG.MIN_PHONETIC_LEN) {
+        const inputPk = phoneticKey(norm);
+        if (inputPk.length >= GAME_CONFIG.MIN_PARTIAL_TOKEN_LEN) {
+          for (const item of fuzzyPool) {
+            if (Math.abs(item.norm.length - norm.length) > GAME_CONFIG.FUZZY_DIST_2) continue;
+            if (phoneticKey(item.norm) === inputPk) {
+              hit = item.entry;
+              fuzzy = true;
+              break;
+            }
+          }
+        }
+      }
+
+      // 2d. Fuzzy single-token match against multi-word entries (e.g. "hmoer" -> "Homer Simpson")
+      if (!hit && canPartialToken && inputTokens.length === 1 && norm.length >= GAME_CONFIG.MIN_PARTIAL_TOKEN_LEN && !GENERIC_PARTIAL_TOKENS.has(norm)) {
+        const tokMax = maxAllowedTypos(norm.length);
+        if (tokMax > 0) {
+          let bestDist = tokMax + 1;
+          let bestEntry = null;
+          for (const item of fuzzyPool) {
+            if (!item.norm.includes(' ')) continue;
+            const tokens = item.norm.split(' ');
+            for (const tk of tokens) {
+              if (tk.length < GAME_CONFIG.MIN_PARTIAL_TOKEN_LEN || GENERIC_PARTIAL_TOKENS.has(tk)) continue;
+              if (Math.abs(tk.length - norm.length) > tokMax) continue;
+              const d = levenshtein(norm, tk, tokMax);
+              if (d <= tokMax && d < bestDist) {
+                bestDist = d;
+                bestEntry = item.entry;
+              }
+            }
+          }
+          if (bestEntry) {
+            hit = bestEntry;
+            fuzzy = true;
+          }
         }
       }
     }
