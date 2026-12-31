@@ -433,7 +433,7 @@
     }, {})
   );
 
-  const ASSET_VERSION = '20261231-s1b';
+  const ASSET_VERSION = '20261231-s1c';
 
   const manifest = Object.freeze({
     ASSET_VERSION,
