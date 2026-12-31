@@ -110,7 +110,7 @@
     }
 
     const scriptsToLoad = [...(meta.extraScripts || []), meta.script];
-    const p = Promise.all(scriptsToLoad.map(loadScriptOnce))
+    const p = scriptsToLoad.reduce((chain, src) => chain.then(() => loadScriptOnce(src)), Promise.resolve())
       .then(() => {
         const packData = root.PUFFER_PACKS && root.PUFFER_PACKS[packId];
         if (!Array.isArray(packData)) {
