@@ -84,6 +84,9 @@
     SURVIVOR_BONUS_POINTS: 150,
     HEART_BONUS_THRESHOLD_POINTS: 500,
     RECENT_CATEGORY_HISTORY_LIMIT: 220,
+    BROAD_FAMILY_PICK_WEIGHT: 0.3,
+    SIMILAR_FAMILY_PICK_WEIGHT: 0.75,
+    DEFAULT_CATEGORY_PICK_WEIGHT: 1.0,
     HOST_OVERRIDE_TIER: RARITY_TIERS.RARO,
     ROOM_CODE_LEN: 4,
     ROOM_CODE_ALPHABET: 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789',
@@ -777,6 +780,59 @@
     });
   }
 
+  const TOPIC_FAMILY_RULES = Object.freeze([
+    // Broad/large overlapping sets (down-weighted AND locked to once per session)
+    Object.freeze({ family: 'geo_countries_capitals', broad: true, re: /^(stati_|capitali_|regioni_)/ }),
+    Object.freeze({ family: 'geo_cities', broad: true, re: /^(citta_|grandi_citta_|capoluoghi_)/ }),
+    Object.freeze({ family: 'football_clubs_nations', broad: true, re: /^(squadre_(calcio|serie_a|premier_league|liga_spagnola|champions_league)|nazionali_calcio|stadi_calcio)$/ }),
+    Object.freeze({ family: 'football_people', broad: true, re: /^(calciatori_|vincitori_pallone_doro|allenatori_calcio)/ }),
+    Object.freeze({ family: 'basketball_nba', broad: true, re: /^(squadre_nba|giocatori_nba|vincitori_mvp_nba|squadre_basket_)/ }),
+    // Similar thematic families (locked to once per session so sessions stay varied)
+    Object.freeze({ family: 'geo_water_land', broad: false, re: /^(isole_|fiumi_|laghi_|montagne_|vulcani_|mari_oceani|deserti_)/ }),
+    Object.freeze({ family: 'cinema_movies', broad: false, re: /^(film_(oscar|italiani|horror|fantascienza|fantasy|azione|anni_|tarantino|nolan|spielberg|scorsese)|commedie_italiane)/ }),
+    Object.freeze({ family: 'cinema_actors_directors', broad: false, re: /^(attori_|registi_famosi|vincitori_oscar_attori)/ }),
+    Object.freeze({ family: 'cinema_tv_series', broad: false, re: /^(serie_tv_|sitcom_famose)/ }),
+    Object.freeze({ family: 'superheroes_comics', broad: false, re: /^(supereroi_film_tv|film_marvel_mcu|personaggi_marvel|personaggi_dc)$/ }),
+    Object.freeze({ family: 'anime_pokemon', broad: false, re: /^pokemon_/ }),
+    Object.freeze({ family: 'videogames_titles', broad: false, re: /^(videogiochi|giochi_multiplayer)/ }),
+    Object.freeze({ family: 'music_artists', broad: false, re: /^(cantanti_|band_rock_pop|rapper_|artisti_sanremo|dj_produttori)/ }),
+    Object.freeze({ family: 'nature_animals', broad: false, re: /^(animali|mammiferi|uccelli|rettili_anfibi|insetti_aracnidi|razze_)/ }),
+    Object.freeze({ family: 'food_produce', broad: false, re: /^(frutta_verdura|frutti_tutti|verdure_ortaggi)$/ }),
+    Object.freeze({ family: 'body_anatomy', broad: false, re: /^(ossa_corpo_umano|muscoli_corpo_umano|organi_)/ }),
+    Object.freeze({ family: 'mythology', broad: false, re: /^(dei_mitologia_|creature_mitologiche)/ }),
+  ]);
+
+  function getCategoryTopicMeta(cat) {
+    const id = String(cat?.id || '');
+    for (const rule of TOPIC_FAMILY_RULES) {
+      if (rule.re.test(id)) {
+        return {
+          family: rule.family,
+          weight: rule.broad ? GAME_CONFIG.BROAD_FAMILY_PICK_WEIGHT : GAME_CONFIG.SIMILAR_FAMILY_PICK_WEIGHT,
+          broad: rule.broad,
+        };
+      }
+    }
+    return { family: null, weight: GAME_CONFIG.DEFAULT_CATEGORY_PICK_WEIGHT, broad: false };
+  }
+
+  function pickWeightedFromPool(pool, rng) {
+    let total = 0;
+    const weights = new Array(pool.length);
+    for (let i = 0; i < pool.length; i++) {
+      const w = getCategoryTopicMeta(pool[i]).weight;
+      weights[i] = w;
+      total += w;
+    }
+    if (total <= 0) return pool[Math.floor(rng() * pool.length)];
+    let target = rng() * total;
+    for (let i = 0; i < pool.length; i++) {
+      target -= weights[i];
+      if (target <= 0) return pool[i];
+    }
+    return pool[pool.length - 1];
+  }
+
   function pickCategory(
     dbIndex,
     groupFilter,
@@ -784,13 +840,15 @@
     rng = Math.random,
     previousCategoryId = null,
     recentCategoryIds = null,
-    previousPackId = null
+    previousPackId = null,
+    usedTopicFamilies = null
   ) {
     const playable = getPlayableCategories(dbIndex, groupFilter);
     if (playable.length === 0) return null;
     const usedIds = new Set(usedCategoryIds || []);
     const recentList = Array.isArray(recentCategoryIds) ? recentCategoryIds : [];
     const recentSet = new Set(recentList);
+    const usedFamilies = new Set(Array.isArray(usedTopicFamilies) ? usedTopicFamilies : []);
 
     // 1. Prefer categories unused in THIS match
     let pool = playable.filter(c => !usedIds.has(c.id));
@@ -801,13 +859,23 @@
       pool = nonImmediate.length > 0 ? nonImmediate : playable;
     }
 
-    // 2. Prefer categories NOT seen in recent cross-match history
+    // 2. Avoid playing two categories from the same large/similar topic family in the same session
+    if (usedFamilies.size > 0 && pool.length > 1) {
+      const freshFamilyPool = pool.filter(c => {
+        const fam = getCategoryTopicMeta(c).family;
+        return !fam || !usedFamilies.has(fam);
+      });
+      if (freshFamilyPool.length > 0) {
+        pool = freshFamilyPool;
+      }
+    }
+
+    // 3. Prefer categories NOT seen in recent cross-match history
     if (recentSet.size > 0 && pool.length > 1) {
       const unseenAcrossMatches = pool.filter(c => !recentSet.has(c.id));
       if (unseenAcrossMatches.length > 0) {
         pool = unseenAcrossMatches;
       } else {
-        // Every playable category is in recent history: pick from the least-recently-played half
         const recencyPos = new Map();
         recentList.forEach((id, idx) => recencyPos.set(id, idx));
         const sorted = [...pool].sort((a, b) => (recencyPos.get(a.id) ?? -1) - (recencyPos.get(b.id) ?? -1));
@@ -819,7 +887,7 @@
       }
     }
 
-    // 3. Avoid picking the same Theme Pack twice in a row when multiple packs are available
+    // 4. Avoid picking the same Theme Pack twice in a row when multiple packs are available
     if (previousPackId && pool.length > 1) {
       const otherPack = pool.filter(c => (c.packId || c.group) !== previousPackId);
       if (otherPack.length > 0) {
@@ -827,7 +895,8 @@
       }
     }
 
-    return pool[Math.floor(rng() * pool.length)];
+    // 5. Weighted draw: reduces probability of broad/repetitive sets (countries, cities, football clubs, NBA)
+    return pickWeightedFromPool(pool, rng);
   }
 
   function createMatchState({ players, settings, roomCode = 'SOLO', mode = GAME_MODES.BOTS }) {
@@ -876,6 +945,9 @@
       usedCategoryIds: [],
       recentCategoryIds: Array.isArray(settings?.recentCategoryIds)
         ? settings.recentCategoryIds.slice(-GAME_CONFIG.RECENT_CATEGORY_HISTORY_LIMIT)
+        : [],
+      usedTopicFamilies: Array.isArray(settings?.usedTopicFamilies)
+        ? [...new Set(settings.usedTopicFamilies)]
         : [],
       lastCategoryPackId: null,
       categoryId: null,
@@ -931,7 +1003,8 @@
       rng,
       state.categoryId,
       state.recentCategoryIds,
-      state.lastCategoryPackId
+      state.lastCategoryPackId,
+      state.usedTopicFamilies
     );
     if (!cat) {
       throw new Error('Nessuna categoria pronta trovata nei pacchetti selezionati.');
@@ -939,6 +1012,11 @@
     state.round += 1;
     if (!state.usedCategoryIds.includes(cat.id)) {
       state.usedCategoryIds.push(cat.id);
+    }
+    if (!Array.isArray(state.usedTopicFamilies)) state.usedTopicFamilies = [];
+    const pickedFamily = getCategoryTopicMeta(cat).family;
+    if (pickedFamily && !state.usedTopicFamilies.includes(pickedFamily)) {
+      state.usedTopicFamilies.push(pickedFamily);
     }
     if (!Array.isArray(state.recentCategoryIds)) state.recentCategoryIds = [];
     const existingRecentIdx = state.recentCategoryIds.indexOf(cat.id);
@@ -1247,6 +1325,7 @@
     registerPack,
     buildCategoryIndex,
     getPlayableCategories,
+    getCategoryTopicMeta,
     validateAnswer,
     rollHiddenFuseMs,
     computeNextDeadline,
