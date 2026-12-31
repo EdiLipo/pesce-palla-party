@@ -24,6 +24,19 @@ window.PufferNet = (function () {
     return typeof window.Peer === 'function';
   }
 
+  function createPeer(id) {
+    const opts = CFG.ICE_SERVERS ? { config: { iceServers: CFG.ICE_SERVERS } } : undefined;
+    return id ? new window.Peer(id, opts) : new window.Peer(opts);
+  }
+
+  function friendlyJoinError(code, err) {
+    const raw = String(err?.message || err || '');
+    if (/could not connect to peer|peer-unavailable/i.test(raw)) {
+      return `Impossibile connettersi a "${code}": controlla che l'Host abbia la schermata aperta o prova a cambiare rete (Wi-Fi / 4G).`;
+    }
+    return raw || `Stanza "${code}" non trovata o Host offline.`;
+  }
+
   function hostRoom(code, cbs) {
     destroy();
     if (!isAvailable()) {
@@ -36,11 +49,17 @@ window.PufferNet = (function () {
     return new Promise((resolve, reject) => {
       let settled = false;
       const peerId = PREFIX + roomCode;
-      peer = new window.Peer(peerId);
+      peer = createPeer(peerId);
 
       peer.on('open', id => {
         settled = true;
         resolve({ peerId: id, roomCode });
+      });
+
+      peer.on('disconnected', () => {
+        if (peer && !peer.destroyed) {
+          try { peer.reconnect(); } catch {}
+        }
       });
 
       peer.on('connection', conn => {
@@ -72,7 +91,7 @@ window.PufferNet = (function () {
     });
   }
 
-  function joinRoom(code, cbs) {
+  function joinRoomOnce(code, cbs) {
     destroy();
     if (!isAvailable()) {
       return Promise.reject(new Error('Libreria multiplayer (PeerJS) non caricata.'));
@@ -83,7 +102,13 @@ window.PufferNet = (function () {
 
     return new Promise((resolve, reject) => {
       let settled = false;
-      peer = new window.Peer();
+      peer = createPeer();
+
+      peer.on('disconnected', () => {
+        if (peer && !peer.destroyed && !settled) {
+          try { peer.reconnect(); } catch {}
+        }
+      });
 
       peer.on('open', myId => {
         const targetId = PREFIX + roomCode;
@@ -93,7 +118,7 @@ window.PufferNet = (function () {
           if (!settled) {
             settled = true;
             destroy();
-            reject(new Error(`Stanza "${roomCode}" non trovata o Host offline.`));
+            reject(new Error(friendlyJoinError(roomCode, null)));
           }
         }, CFG.JOIN_ROOM_TIMEOUT_MS);
 
@@ -116,7 +141,7 @@ window.PufferNet = (function () {
           if (!settled) {
             settled = true;
             destroy();
-            reject(err);
+            reject(new Error(friendlyJoinError(roomCode, err)));
           } else if (callbacks.onError) {
             callbacks.onError(err);
           }
@@ -127,12 +152,28 @@ window.PufferNet = (function () {
         if (!settled) {
           settled = true;
           destroy();
-          reject(err);
+          reject(new Error(friendlyJoinError(roomCode, err)));
         } else if (callbacks.onError) {
           callbacks.onError(err);
         }
       });
     });
+  }
+
+  async function joinRoom(code, cbs) {
+    const retries = Math.max(0, CFG.JOIN_ROOM_RETRY_COUNT || 0);
+    let lastErr = null;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        return await joinRoomOnce(code, cbs);
+      } catch (err) {
+        lastErr = err;
+        if (attempt < retries) {
+          await new Promise(r => setTimeout(r, CFG.JOIN_ROOM_RETRY_DELAY_MS || 800));
+        }
+      }
+    }
+    throw lastErr;
   }
 
   function broadcast(payload) {
