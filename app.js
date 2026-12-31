@@ -1,4 +1,4 @@
-// PESCE PALLA PARTY — Controller UI, Audio WebAPI, Bot Loop & Sync PeerJS
+// PESCE PALLA PARTY — Controller UI Reef Circolare, Audio WebAPI, Bot Loop & Sync PeerJS
 (function () {
   'use strict';
 
@@ -22,13 +22,16 @@
 
   let role = 'local'; // 'host' | 'guest' | 'local'
   let matchState = null;
-  let lobbyPlayers = []; // usato solo in waiting room prima di matchState
+  let lobbyPlayers = [];
   let tickTimer = null;
   let botTimer = null;
   let boomTimer = null;
   let lastBeatAt = 0;
   let lastTypingSentAt = 0;
-  let clockOffsetMs = 0; // guest vs host approximate clock skew
+  let clockOffsetMs = 0;
+  let seatCoordsMap = new Map(); // playerId -> { x, y } percentages inside #reef-arena
+  let lastAnswerBubbles = new Map(); // playerId -> { text, tier, until }
+  let lastHandledFeedbackAt = 0;
 
   const $ = id => document.getElementById(id);
 
@@ -66,7 +69,7 @@
     osc.stop(ctx.currentTime + dur);
   }
   const SFX = {
-    tick: urgency => tone(240 + urgency * 260, 0.055, 'triangle', 0.05 + urgency * 0.05),
+    tick: urgency => tone(220 + urgency * 280, 0.05, 'triangle', 0.045 + urgency * 0.05),
     pass: tier => {
       if (tier === E.RARITY_TIERS.LEGGENDARIO) {
         tone(523, 0.1, 'triangle', 0.11);
@@ -94,7 +97,7 @@
   };
 
   // =========================================================================
-  // UI HELPERS
+  // UI HELPERS & FX
   // =========================================================================
   function toast(msg, ms = 2500) {
     const el = $('toast');
@@ -115,16 +118,96 @@
   function spawnBubbles() {
     const wrap = $('bubbles-bg');
     wrap.innerHTML = '';
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 20; i++) {
       const b = document.createElement('div');
-      const sz = 14 + Math.random() * 44;
+      const sz = 10 + Math.random() * 38;
       b.className = 'bubble';
       b.style.width = `${sz}px`;
       b.style.height = `${sz}px`;
       b.style.left = `${Math.random() * 100}%`;
-      b.style.animationDuration = `${8 + Math.random() * 12}s`;
-      b.style.animationDelay = `${Math.random() * 8}s`;
+      b.style.animationDuration = `${9 + Math.random() * 13}s`;
+      b.style.animationDelay = `${Math.random() * 9}s`;
       wrap.appendChild(b);
+    }
+  }
+
+  function getPedestalSvg(isActive, isEliminated) {
+    const body = isEliminated ? '#1e293b' : (isActive ? '#1b4965' : '#13314a');
+    const top = isEliminated ? '#334155' : (isActive ? '#2c7da0' : '#1d4d70');
+    const ledA = isEliminated ? '#334155' : (isActive ? '#ff5c8a' : '#38bdf8');
+    const ledB = isEliminated ? '#334155' : (isActive ? '#ffd43b' : '#2dd4bf');
+    return `<svg class="seat-pedestal" viewBox="0 0 80 30" xmlns="http://www.w3.org/2000/svg">
+      <ellipse cx="40" cy="24" rx="34" ry="6" fill="rgba(0,0,0,0.45)"/>
+      <path d="M12 12 L68 12 L74 23 Q40 29 6 23 Z" fill="${body}" stroke="#020c17" stroke-width="2.5"/>
+      <ellipse cx="40" cy="12" rx="28" ry="8" fill="${top}" stroke="#020c17" stroke-width="2.5"/>
+      <rect x="26" y="19" width="7" height="3.5" rx="1" fill="${ledA}"/>
+      <rect x="36.5" y="19.5" width="7" height="3.5" rx="1" fill="${ledB}"/>
+      <rect x="47" y="19" width="7" height="3.5" rx="1" fill="${ledA}"/>
+    </svg>`;
+  }
+
+  function spawnPassRipple(xPct, yPct, color = '#38bdf8') {
+    const layer = $('fx-layer');
+    if (!layer) return;
+    const el = document.createElement('div');
+    el.className = 'fx-ripple';
+    el.style.left = `${xPct}%`;
+    el.style.top = `${yPct}%`;
+    el.style.borderColor = color;
+    layer.appendChild(el);
+    setTimeout(() => el.remove(), 680);
+  }
+
+  function spawnScoreFloat(xPct, yPct, text, tier) {
+    const layer = $('fx-layer');
+    if (!layer) return;
+    const el = document.createElement('div');
+    el.className = `fx-score tier-${tier}`;
+    el.style.left = `${xPct}%`;
+    el.style.top = `${Math.max(10, yPct - 10)}%`;
+    el.textContent = text;
+    layer.appendChild(el);
+    setTimeout(() => el.remove(), 1100);
+  }
+
+  function spawnBurstParticles(xPct, yPct, type) {
+    const layer = $('fx-layer');
+    if (!layer) return;
+    const count = type === 'BOOM' ? 24 : (type === 'LEGGENDARIO' ? 18 : 12);
+    const palette = type === 'BOOM'
+      ? ['#ff5c8a', '#fb923c', '#fde047', '#ffffff', '#38bdf8']
+      : (type === 'LEGGENDARIO' ? ['#fde047', '#f59e0b', '#ffffff', '#fef08a'] : ['#c084fc', '#e9d5ff', '#38bdf8']);
+    for (let i = 0; i < count; i++) {
+      const p = document.createElement('div');
+      p.className = 'fx-particle';
+      const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.3;
+      const dist = (type === 'BOOM' ? 68 : 44) + Math.random() * 44;
+      p.style.left = `${xPct}%`;
+      p.style.top = `${yPct}%`;
+      p.style.background = palette[i % palette.length];
+      p.style.setProperty('--dx', `${Math.round(Math.cos(angle) * dist)}px`);
+      p.style.setProperty('--dy', `${Math.round(Math.sin(angle) * dist)}px`);
+      layer.appendChild(p);
+      setTimeout(() => p.remove(), 750);
+    }
+  }
+
+  function triggerAcceptedFx(fb) {
+    if (!fb || fb.type !== 'ACCEPTED' || fb.at === lastHandledFeedbackAt) return;
+    lastHandledFeedbackAt = fb.at;
+    lastAnswerBubbles.set(fb.playerId, {
+      text: `${fb.canonical} +${fb.points}`,
+      tier: fb.tier,
+      until: Date.now() + 3000,
+    });
+    const pos = seatCoordsMap.get(fb.playerId) || { x: 50, y: 50 };
+    const bonusTxt = fb.tier === E.RARITY_TIERS.LEGGENDARIO
+      ? `+${fb.points} LEGGENDARIO!`
+      : (fb.tier === E.RARITY_TIERS.RARO ? `+${fb.points} RARO!` : `+${fb.points}`);
+    spawnPassRipple(pos.x, pos.y, fb.tier === E.RARITY_TIERS.LEGGENDARIO ? '#fde047' : '#38bdf8');
+    spawnScoreFloat(pos.x, pos.y, bonusTxt, fb.tier);
+    if (fb.tier === E.RARITY_TIERS.RARO || fb.tier === E.RARITY_TIERS.LEGGENDARIO) {
+      spawnBurstParticles(pos.x, pos.y, fb.tier);
     }
   }
 
@@ -139,7 +222,7 @@
 
   function renderHearts(h, maxH) {
     let out = '';
-    for (let i = 0; i < maxH; i++) out += i < h ? '❤️' : '🖤';
+    for (let i = 0; i < maxH; i++) out += i < h ? '🩷' : '🖤';
     return out;
   }
 
@@ -184,6 +267,7 @@
     role = 'local';
     matchState = null;
     lobbyPlayers = [];
+    lastAnswerBubbles.clear();
     $('top-room-chip').classList.add('hidden');
     $('lobby-error').textContent = '';
     showScreen('lobby');
@@ -340,7 +424,7 @@
     if (msg.type === 'SFX') {
       if (msg.name === 'pass') SFX.pass(msg.tier);
       else if (msg.name === 'buzz') SFX.buzz();
-      else if (msg.name === 'boom') SFX.boom();
+      else if (msg.name === 'boom') { SFX.boom(); spawnBurstParticles(50, 50, 'BOOM'); }
       else if (msg.name === 'win') SFX.win();
       return;
     }
@@ -437,6 +521,8 @@
   // =========================================================================
   function launchMatch(mode, roomCode) {
     clearLoops();
+    lastAnswerBubbles.clear();
+    lastHandledFeedbackAt = 0;
     matchState = E.createMatchState({
       players: lobbyPlayers,
       settings: readSettings(),
@@ -544,9 +630,8 @@
     const maxWait = Math.min(CFG.BOT_MAX_DELAY_MS, Math.max(CFG.BOT_MIN_DELAY_MS, rem - 1600));
     const delay = CFG.BOT_MIN_DELAY_MS + Math.random() * Math.max(200, maxWait - CFG.BOT_MIN_DELAY_MS);
 
-    // Simula digitazione bot
     let typed = 0;
-    const step = Math.max(90, Math.floor((delay * 0.7) / Math.max(1, ans.length)));
+    const step = Math.max(85, Math.floor((delay * 0.68) / Math.max(1, ans.length)));
     const typeBot = () => {
       if (!matchState || matchState.phase !== E.MATCH_PHASES.PLAYING) return;
       const cur = E.getActivePlayer(matchState);
@@ -558,10 +643,10 @@
       if (typed < ans.length) {
         botTimer = setTimeout(typeBot, step);
       } else {
-        botTimer = setTimeout(() => processTurnSubmission(active.id, ans), 260);
+        botTimer = setTimeout(() => processTurnSubmission(active.id, ans), 240);
       }
     };
-    botTimer = setTimeout(typeBot, 450);
+    botTimer = setTimeout(typeBot, 420);
   }
 
   function ensureTickLoop() {
@@ -575,7 +660,7 @@
 
       updatePufferVisual(urgency);
 
-      const beatGap = Math.max(170, 950 - urgency * 760);
+      const beatGap = Math.max(165, 940 - urgency * 755);
       if (now - lastBeatAt >= beatGap) {
         lastBeatAt = now;
         SFX.tick(urgency);
@@ -589,16 +674,21 @@
 
   function triggerExplosion() {
     clearTimeout(botTimer);
+    const activeBefore = E.getActivePlayer(matchState);
     const out = E.handleFuseExplosion(matchState, Date.now());
     if (!out.ok) return;
     SFX.boom();
     if (role === 'host') window.PufferNet.broadcast({ type: 'SFX', name: 'boom' });
 
-    const zone = $('puffer-zone');
-    zone.classList.remove('boom-shake');
-    void zone.offsetWidth;
-    zone.classList.add('boom-shake');
+    const reef = $('reef-arena');
+    reef.classList.remove('boom-shake');
+    void reef.offsetWidth;
+    reef.classList.add('boom-shake');
     $('boom-flash').classList.remove('hidden');
+
+    const pos = (activeBefore && seatCoordsMap.get(activeBefore.id)) || { x: 50, y: 50 };
+    spawnBurstParticles(pos.x, pos.y, 'BOOM');
+    spawnPassRipple(pos.x, pos.y, '#ff5c8a');
 
     renderArena();
     sendStateToGuests();
@@ -610,6 +700,7 @@
     } else {
       boomTimer = setTimeout(() => {
         $('boom-flash').classList.add('hidden');
+        lastAnswerBubbles.clear();
         E.startCategoryRound(matchState, dbIndex, Date.now());
         renderArena();
         if (canIControlActive()) $('answer-input').focus();
@@ -620,34 +711,125 @@
   }
 
   // =========================================================================
-  // RENDERING ARENA & PODIUM
+  // RENDERING CIRCULAR REEF ARENA & PODIUM
   // =========================================================================
   function updatePufferVisual(urgency) {
     const svg = $('puffer-svg');
     const body = $('puffer-body');
     const sweat = $('puffer-sweat');
-    const scale = 0.88 + urgency * 0.42;
+    const scale = 0.86 + urgency * 0.44;
     svg.style.transform = `scale(${scale.toFixed(3)})`;
-    // Giallo -> Arancione -> Rosso man mano che la miccia brucia
+    // Giallo dorato -> Arancione caldo -> Rosso infuocato
     const r = 255;
-    const g = Math.round(212 - urgency * 145);
-    const b = Math.round(59 - urgency * 20);
+    const g = Math.round(212 - urgency * 150);
+    const b = Math.round(59 - urgency * 24);
     body.setAttribute('fill', `rgb(${r},${g},${b})`);
-    sweat.setAttribute('opacity', urgency > 0.55 ? '1' : '0');
+    sweat.setAttribute('opacity', urgency > 0.5 ? '1' : '0');
     svg.classList.toggle('danger-pulse', urgency > 0.72);
   }
 
   function renderLiveTyping() {
-    const box = $('live-typing-box');
-    const txt = matchState?.liveTyping || '';
-    box.textContent = txt || '...';
-    box.classList.toggle('active', Boolean(txt));
+    if (!matchState) return;
+    const active = E.getActivePlayer(matchState);
+    if (!active) return;
+    const bubble = $(`bubble-${active.id}`);
+    if (!bubble) return;
+    const txt = matchState.liveTyping || '';
+    if (txt) {
+      bubble.textContent = txt;
+      bubble.className = 'seat-bubble visible typing';
+    } else {
+      const memBubble = lastAnswerBubbles.get(active.id);
+      if (memBubble && memBubble.until > Date.now()) {
+        bubble.textContent = memBubble.text;
+        bubble.className = `seat-bubble visible tier-${memBubble.tier}`;
+      } else {
+        bubble.textContent = '';
+        bubble.className = 'seat-bubble';
+      }
+    }
+  }
+
+  function positionPufferToward(activeId) {
+    const actor = $('puffer-actor');
+    const flip = $('puffer-flip');
+    const pos = activeId ? seatCoordsMap.get(activeId) : null;
+    if (!pos) {
+      actor.style.left = '50%';
+      actor.style.top = '52%';
+      flip.classList.remove('facing-left');
+      return;
+    }
+    const tx = 50 + (pos.x - 50) * 0.18;
+    const ty = 48.5 + (pos.y - 48.5) * 0.18;
+    actor.style.left = `${tx.toFixed(1)}%`;
+    actor.style.top = `${ty.toFixed(1)}%`;
+    flip.classList.toggle('facing-left', pos.x > 52);
+  }
+
+  function renderPlayersRing(active) {
+    const ring = $('players-ring');
+    ring.innerHTML = '';
+    seatCoordsMap.clear();
+    const players = matchState.players;
+    const count = players.length;
+
+    // Ruota l'anello così il giocatore locale è sempre in basso al centro (ore 6)
+    let anchorIdx = players.findIndex(p => p.id === myId);
+    if (anchorIdx === -1) anchorIdx = 0;
+
+    const rx = count <= 2 ? 32 : 36.5;
+    const ry = count <= 2 ? 31 : 33.5;
+    const cx = 50;
+    const cy = 48.5;
+    const now = Date.now();
+
+    for (let i = 0; i < count; i++) {
+      const pIdx = (anchorIdx + i) % count;
+      const p = players[pIdx];
+      const angle = (Math.PI / 2) + (i * (Math.PI * 2 / count));
+      const x = cx + Math.cos(angle) * rx;
+      const y = cy + Math.sin(angle) * ry;
+      seatCoordsMap.set(p.id, { x, y });
+
+      const isActive = active && active.id === p.id && matchState.phase === E.MATCH_PHASES.PLAYING;
+      const seat = document.createElement('div');
+      seat.className = 'reef-seat' + (isActive ? ' active-turn' : '') + (!p.alive ? ' eliminated' : '');
+      seat.style.left = `${x.toFixed(2)}%`;
+      seat.style.top = `${y.toFixed(2)}%`;
+
+      let bubbleText = '';
+      let bubbleCls = 'seat-bubble';
+      if (isActive && matchState.liveTyping) {
+        bubbleText = matchState.liveTyping;
+        bubbleCls = 'seat-bubble visible typing';
+      } else {
+        const memB = lastAnswerBubbles.get(p.id);
+        if (memB && memB.until > now) {
+          bubbleText = memB.text;
+          bubbleCls = `seat-bubble visible tier-${memB.tier}`;
+        }
+      }
+
+      const delay = (i * 0.37).toFixed(2);
+      seat.innerHTML = `
+        <div class="${bubbleCls}" id="bubble-${p.id}">${bubbleText}</div>
+        <div class="seat-sprite" style="animation-delay:${delay}s;">${p.emoji}</div>
+        ${getPedestalSvg(isActive, !p.alive)}
+        <div class="seat-label">
+          <div class="seat-name${p.id === myId ? ' is-me' : ''}">${p.name}${p.isBot ? ' 🤖' : ''}</div>
+          <div class="seat-hearts">${renderHearts(p.hearts, p.maxHearts)}</div>
+          <div class="seat-pts">${p.points} pt</div>
+        </div>
+      `;
+      ring.appendChild(seat);
+    }
   }
 
   function renderArena() {
     if (!matchState) return;
     showScreen('arena');
-    $('cat-meta').textContent = `ROUND ${matchState.round} • ${matchState.categoryGroup}`;
+    $('cat-meta').textContent = `CATEGORIA ${matchState.round} • ${matchState.categoryGroup}`;
     $('cat-prompt').textContent = `${matchState.categoryIcon} ${matchState.categoryPrompt}`;
 
     const active = E.getActivePlayer(matchState);
@@ -665,7 +847,7 @@
         ti.textContent = `PASSA IL TELEFONO A: ${active.emoji} ${active.name}!`;
         ti.className = 'turn-indicator is-me';
       } else {
-        ti.textContent = isMyTurn ? '🔥 TOCCA A TE! SCRIVI!' : `Turno di ${active.emoji} ${active.name}`;
+        ti.textContent = isMyTurn ? '🔥 TOCCA A TE! SCRIVI!' : `Turno di ${active.emoji} ${active.name}...`;
         ti.className = 'turn-indicator' + (isMyTurn ? ' is-me' : '');
       }
     }
@@ -676,7 +858,9 @@
     sub.disabled = !isMyTurn;
     inp.placeholder = isMyTurn ? 'Scrivi una risposta e premi Invio...' : `Aspetta il turno di ${active?.name || '...'}`;
 
-    renderLiveTyping();
+    renderPlayersRing(active);
+    positionPufferToward(active ? active.id : null);
+    triggerAcceptedFx(matchState.lastFeedback);
 
     // Feedback line
     const fb = $('feedback-line');
@@ -686,7 +870,7 @@
       if (f.type === 'ACCEPTED') {
         fb.className = 'feedback-line ok';
         const lbl = CFG.RARITY_LABELS[f.tier];
-        fb.textContent = `✅ ${f.canonical} (${lbl} +${f.points})${f.healed ? ' +1 ❤️!' : ''}${f.fuzzy ? ' ~typo ok' : ''}`;
+        fb.textContent = `✅ ${f.canonical} (${lbl} +${f.points})${f.healed ? ' +1 🩷!' : ''}${f.fuzzy ? ' ~typo ok' : ''}`;
       } else if (f.type === 'DUPLICATE' || f.type === 'INVALID' || f.type === 'EMPTY' || f.type === 'BOOM') {
         fb.className = 'feedback-line err';
         fb.textContent = `❌ ${f.text}`;
@@ -701,25 +885,6 @@
     ov.classList.toggle('hidden', !canOverride);
     if (canOverride) {
       ov.textContent = `✅ Accetta "${matchState.lastRejected.text}" (+50 Raro)`;
-    }
-
-    // Players list
-    const pl = $('arena-players-list');
-    pl.innerHTML = '';
-    for (const p of matchState.players) {
-      const row = document.createElement('div');
-      row.className = 'p-row' +
-        (active && active.id === p.id && matchState.phase === E.MATCH_PHASES.PLAYING ? ' active-turn' : '') +
-        (!p.alive ? ' eliminated' : '');
-      row.innerHTML = `
-        <span class="p-emoji">${p.emoji}</span>
-        <div class="p-info">
-          <div class="p-name">${p.name}${p.isBot ? ' 🤖' : ''}</div>
-          <div class="p-hearts">${renderHearts(p.hearts, p.maxHearts)}</div>
-        </div>
-        <span class="p-pts">${p.points}</span>
-      `;
-      pl.appendChild(row);
     }
 
     // Used answers rarity pills
