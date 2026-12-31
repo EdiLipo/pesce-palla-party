@@ -891,11 +891,11 @@ input[type="text"]:focus, select:focus {
   .hero-emoji { font-size: 40px; }
   .db-badge { font-size: 11px; padding: 4px 10px; }
   .avatar-btn { width: 36px; height: 36px; font-size: 18px; }
-  .pack-chip { padding: 6px 6px; gap: 4px; }
-  .pack-chip-main { gap: 4px; }
-  .pack-chip-icon { font-size: 13px; }
-  .pack-chip-name { font-size: 11px; }
-  .pack-chip-meta { font-size: 9.5px; padding: 1px 4px; }
+  .pack-chip { padding: 6px 5px; gap: 3px; }
+  .pack-chip-main { gap: 3px; }
+  .pack-chip-icon { font-size: 12px; }
+  .pack-chip-name { font-size: 10.5px; }
+  .pack-chip-meta { font-size: 9px; padding: 1px 4px; }
   .category-banner { padding: 8px 10px; }
   .cat-prompt { font-size: 17px; }
   #reef-arena { min-height: 320px; aspect-ratio: 1 / 1.04; border-radius: 20px; }
