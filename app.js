@@ -506,6 +506,7 @@
     $('top-room-chip').classList.add('hidden');
     $('lobby-error').textContent = '';
     renderPackSelector();
+    document.body.classList.remove('keyboard-open');
     showScreen('lobby');
   }
 
@@ -1012,12 +1013,99 @@
     body.setAttribute('fill', `rgb(${r},${g},${b})`);
     sweat.setAttribute('opacity', urgency > CFG.URGENCY_SWEAT_THRESHOLD ? '1' : '0');
     svg.classList.toggle('danger-pulse', urgency > CFG.URGENCY_DANGER_THRESHOLD);
+    const kbFill = $('kb-fuse-fill');
+    const kbPill = $('kb-puffer-pill');
+    if (kbFill) {
+      kbFill.style.width = `${Math.round(urgency * 100)}%`;
+      kbFill.style.background = `rgb(${r},${g},${b})`;
+    }
+    if (kbPill) {
+      kbPill.classList.toggle('danger', urgency > CFG.URGENCY_DANGER_THRESHOLD);
+    }
+  }
+
+  function renderKbLiveTyping(active) {
+    const whoEl = $('kb-active-who');
+    const txtEl = $('kb-active-text');
+    if (!whoEl || !txtEl || !matchState) return;
+    if (matchState.phase === E.MATCH_PHASES.BOOM) {
+      whoEl.textContent = '💥 BOOM!';
+      txtEl.textContent = matchState.lastBoom?.eliminated
+        ? `${matchState.lastBoom.playerName} eliminato!`
+        : `${matchState.lastBoom?.playerName || ''} -1 ❤️`;
+      txtEl.className = 'kb-active-text boom';
+      return;
+    }
+    if (!active) return;
+    const isMe = active.id === myId;
+    whoEl.textContent = isMe ? `${active.emoji} TU (${active.points} pt)` : `${active.emoji} ${active.name} (${active.points} pt)`;
+    const live = matchState.liveTyping || '';
+    if (live) {
+      txtEl.textContent = live;
+      txtEl.className = 'kb-active-text typing';
+    } else {
+      const memBubble = lastAnswerBubbles.get(active.id);
+      if (memBubble && memBubble.until > Date.now()) {
+        txtEl.textContent = memBubble.text;
+        txtEl.className = `kb-active-text tier-${memBubble.tier}`;
+      } else {
+        const fb = matchState.lastFeedback;
+        if (fb && fb.type === 'ACCEPTED') {
+          txtEl.textContent = `Ultimo: ${fb.playerName} → ${fb.canonical} (+${fb.points})`;
+          txtEl.className = `kb-active-text tier-${fb.tier}`;
+        } else {
+          txtEl.textContent = isMe ? 'Tocca a te! Scrivi...' : 'Sta pensando...';
+          txtEl.className = 'kb-active-text idle';
+        }
+      }
+    }
+  }
+
+  function renderKbLiveStrip(active) {
+    renderKbLiveTyping(active);
+    const row = $('kb-players-row');
+    if (!row || !matchState) return;
+    const heartGoal = CFG.HEART_BONUS_THRESHOLD_POINTS;
+    row.innerHTML = '';
+    for (const p of matchState.players) {
+      const isActive = active && active.id === p.id && matchState.phase === E.MATCH_PHASES.PLAYING;
+      const heartProg = Math.max(0, Math.min(heartGoal, p.heartProgress || 0));
+      const heartPct = heartGoal > 0 ? Math.round((heartProg / heartGoal) * 100) : 0;
+      const chip = document.createElement('div');
+      chip.className = 'kb-player-chip' + (isActive ? ' active' : '') + (!p.alive ? ' eliminated' : '') + (p.id === myId ? ' is-me' : '');
+      chip.innerHTML = `
+        <div class="kb-chip-top">${escapeHtml(p.emoji)} <span class="kb-chip-name">${escapeHtml(p.name)}</span></div>
+        <div class="kb-chip-stats">❤️${p.hearts} • ${p.points}pt</div>
+        <div class="seat-heart-bar kb-heart-bar"><div class="seat-heart-bar-fill" style="width:${heartPct}%"></div></div>
+      `;
+      row.appendChild(chip);
+    }
+  }
+
+  let baseViewportHeight = window.innerHeight || 0;
+  function syncKeyboardViewport() {
+    const arenaOpen = $('arena-screen') && !$('arena-screen').classList.contains('hidden');
+    const vv = window.visualViewport;
+    const vw = vv ? vv.width : window.innerWidth;
+    const vh = vv ? vv.height : window.innerHeight;
+    const vTop = vv ? vv.offsetTop : 0;
+    if (vh > baseViewportHeight) baseViewportHeight = vh;
+    const isNarrow = vw <= 600;
+    const inpFocused = document.activeElement === $('answer-input');
+    const shrunk = baseViewportHeight > 0 && (baseViewportHeight - vh) >= 120;
+    const compactHeight = isNarrow && vh <= 520;
+    const kbOpen = Boolean(arenaOpen && isNarrow && ((inpFocused && shrunk) || compactHeight));
+    document.documentElement.style.setProperty('--vv-height', `${Math.round(vh)}px`);
+    document.documentElement.style.setProperty('--vv-top', `${Math.round(vTop)}px`);
+    document.body.classList.toggle('keyboard-open', kbOpen);
+    if (kbOpen && window.scrollY > 0) window.scrollTo(0, 0);
   }
 
   function renderLiveTyping() {
     if (!matchState) return;
     const active = E.getActivePlayer(matchState);
     if (!active) return;
+    renderKbLiveTyping(active);
     const bubble = $(`bubble-${active.id}`);
     if (!bubble) return;
     const txt = matchState.liveTyping || '';
@@ -1190,8 +1278,10 @@
     wasMyTurnRendered = isMyTurn && matchState.phase === E.MATCH_PHASES.PLAYING;
 
     renderPlayersRing(active);
+    renderKbLiveStrip(active);
     positionPufferToward(active ? active.id : null);
     triggerAcceptedFx(matchState.lastFeedback);
+    syncKeyboardViewport();
 
     const fb = $('feedback-line');
     if (matchState.lastFeedback) {
@@ -1332,6 +1422,13 @@
 
     $('answer-form').addEventListener('submit', onAnswerSubmit);
     $('answer-input').addEventListener('input', onTypingInput);
+    $('answer-input').addEventListener('focusin', () => setTimeout(syncKeyboardViewport, 120));
+    $('answer-input').addEventListener('focusout', () => setTimeout(syncKeyboardViewport, 180));
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', syncKeyboardViewport);
+      window.visualViewport.addEventListener('scroll', syncKeyboardViewport);
+    }
+    window.addEventListener('resize', syncKeyboardViewport);
   }
 
   init();
