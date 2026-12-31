@@ -167,6 +167,7 @@
   function buildCategoryIndex(categories) {
     const indexById = new Map();
     const list = [];
+    const seenById = new Map();
     let totalCanonical = 0;
     let totalAliases = 0;
 
@@ -224,7 +225,43 @@
         canonicalCount: seenCanonicalNorm.size,
       };
       indexById.set(cat.id, built);
+      seenById.set(cat.id, seenCanonicalNorm);
       list.push(built);
+    }
+
+    // Second pass: inherit non-excluded entries & aliases from linked categories
+    for (const cat of categories) {
+      if (!Array.isArray(cat.inheritFrom) || cat.inheritFrom.length === 0) continue;
+      const target = indexById.get(cat.id);
+      const targetSeen = seenById.get(cat.id);
+      if (!target || !targetSeen) continue;
+
+      for (const rule of cat.inheritFrom) {
+        const src = indexById.get(rule && rule.id);
+        if (!src) continue;
+        const excluded = new Set((rule.exclude || []).map(normalizeItalian).filter(Boolean));
+        const inheritedCanonicals = new Map(); // canonicalNorm -> entry
+
+        for (const tierEnum of Object.values(RARITY_TIERS)) {
+          for (const entry of src.byTier[tierEnum]) {
+            if (excluded.has(entry.canonicalNorm) || targetSeen.has(entry.canonicalNorm)) continue;
+            targetSeen.add(entry.canonicalNorm);
+            target.byTier[tierEnum].push(entry);
+            inheritedCanonicals.set(entry.canonicalNorm, entry);
+          }
+        }
+
+        for (const term of src.searchTerms) {
+          const entry = inheritedCanonicals.get(term.entry.canonicalNorm);
+          if (!entry) continue;
+          if (!target.exactMap.has(term.norm)) {
+            target.exactMap.set(term.norm, entry);
+            target.searchTerms.push({ norm: term.norm, entry });
+          }
+        }
+
+        target.canonicalCount = targetSeen.size;
+      }
     }
 
     return { indexById, list, totalCanonical, totalAliases };
