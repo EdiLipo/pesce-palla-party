@@ -1,4 +1,4 @@
-// PESCE PALLA PARTY — Motore di gioco puro (Zero magic numbers, 0ms validazione locale)
+// PESCE PALLA PARTY — Motore di gioco puro (Zero magic numbers, Lazy Theme Packs, 0ms validazione accurata)
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory();
@@ -21,13 +21,20 @@
     PASS_PHONE: 'PASS_PHONE',
   });
 
-  const CATEGORY_GROUPS = Object.freeze({
+  const THEME_PACKS = Object.freeze({
     ALL: 'TUTTE',
-    LUOGHI: 'LUOGHI',
-    PERSONE: 'PERSONE',
-    PERSONAGGI: 'PERSONAGGI',
-    CULTURA: 'CULTURA',
+    GENERICO: 'GENERICO',
+    CINEMA: 'CINEMA',
+    GEOGRAFIA: 'GEOGRAFIA',
+    SPORT: 'SPORT',
+    ANIMAZIONE: 'ANIMAZIONE',
+    CIBO: 'CIBO',
+    MUSICA: 'MUSICA',
+    NATURA: 'NATURA',
   });
+
+  // Alias backwards-compatible per codice esistente
+  const CATEGORY_GROUPS = THEME_PACKS;
 
   const MATCH_PHASES = Object.freeze({
     LOBBY: 'LOBBY',
@@ -46,6 +53,12 @@
     FUSE_MIN_MS: 12000,
     FUSE_MAX_MS: 28000,
     BOOM_PAUSE_MS: 2600,
+    RESULTS_DELAY_MS: 1800,
+    TICK_INTERVAL_MS: 80,
+    BUBBLE_DISPLAY_MS: 3000,
+    TOAST_DEFAULT_MS: 2500,
+    PACK_LOAD_TIMEOUT_MS: 15000,
+    JOIN_ROOM_TIMEOUT_MS: 9000,
     SURVIVOR_BONUS_POINTS: 150,
     HOST_OVERRIDE_TIER: RARITY_TIERS.RARO,
     ROOM_CODE_LEN: 4,
@@ -53,14 +66,44 @@
     PEER_PREFIX: 'pescepalla-it-',
     TYPING_THROTTLE_MS: 120,
     MAX_NICKNAME_LEN: 16,
-    MIN_FUZZY_LEN_1: 5,
-    MIN_FUZZY_LEN_2: 9,
+    MAX_TYPING_PREVIEW_LEN: 40,
+    MIN_PLAYABLE_ANSWERS: 15,
+    MIN_ARTICLE_REMAINDER_LEN: 2,
+    MIN_ENGLISH_THE_REMAINDER_LEN: 3,
+    MIN_PAREN_STRIP_LEN: 3,
+    MIN_HYPHEN_JOIN_LEN: 3,
+    MIN_FUZZY_LEN_1: 7,
+    MIN_FUZZY_LEN_2: 11,
     FUZZY_DIST_1: 1,
     FUZZY_DIST_2: 2,
+    LEVENSHTEIN_ABORT_SENTINEL: 99,
     FUZZY_POOL_LIMIT: 2500,
+    URGENCY_SWEAT_THRESHOLD: 0.5,
+    URGENCY_DANGER_THRESHOLD: 0.72,
+    BEAT_MIN_GAP_MS: 165,
+    BEAT_BASE_GAP_MS: 940,
+    BEAT_URGENCY_RANGE_MS: 755,
+    PUFFER_MIN_SCALE: 0.86,
+    PUFFER_SCALE_GROWTH: 0.44,
+    BUBBLES_BG_COUNT: 20,
+    FX_RIPPLE_MS: 680,
+    FX_SCORE_MS: 1100,
+    FX_PARTICLE_MS: 750,
+    FX_PARTICLES_BOOM: 24,
+    FX_PARTICLES_LEGENDARY: 18,
+    FX_PARTICLES_RARE: 12,
+    DEFAULT_BOT_COUNT: 3,
+    DEFAULT_BOT_TIER_WEIGHTS: Object.freeze([40, 35, 20, 5]),
     BOT_SAMPLE_CAP_PER_TIER: 120,
     BOT_MIN_DELAY_MS: 1400,
     BOT_MAX_DELAY_MS: 4400,
+    BOT_MIN_REMAINING_MS: 1200,
+    BOT_SAFETY_MARGIN_MS: 1600,
+    BOT_JITTER_FLOOR_MS: 200,
+    BOT_TYPING_FRACTION: 0.68,
+    BOT_INITIAL_THINK_MS: 420,
+    BOT_SUBMIT_DELAY_MS: 240,
+    BOT_MIN_KEYSTROKE_MS: 85,
     BOT_ROSTER: Object.freeze([
       Object.freeze({ name: 'MarioBot', emoji: '🍕', tierWeights: Object.freeze([45, 32, 17, 6]) }),
       Object.freeze({ name: 'NonnaTurbo', emoji: '👵', tierWeights: Object.freeze([30, 35, 25, 10]) }),
@@ -87,11 +130,15 @@
       LEGGENDARIO: 'Leggendario',
     }),
     GROUP_LABELS: Object.freeze({
-      TUTTE: 'Tutte le categorie',
-      LUOGHI: 'Luoghi (Città, Stati, Monumenti)',
-      PERSONE: 'Persone Famose',
-      PERSONAGGI: 'Personaggi (Anime, Disney, Videogiochi, Film)',
-      CULTURA: 'Cultura Italiana & Classici',
+      TUTTE: 'Tutti gli 8 Pacchetti',
+      GENERICO: 'Cose in un XXX & Generico',
+      CINEMA: 'Cinema & Serie TV',
+      GEOGRAFIA: 'Geografia & Viaggi',
+      SPORT: 'Sport: Calcio, NBA & Altri',
+      ANIMAZIONE: 'Cartoni, Anime & Videogiochi',
+      CIBO: 'Cibo, Cucina & Vita Quotidiana',
+      MUSICA: 'Musica, Celebrità & Brand',
+      NATURA: 'Natura, Animali, Scienza & Mitologia',
     }),
     TIER_KEY_MAP: Object.freeze({
       comune: RARITY_TIERS.COMUNE,
@@ -105,23 +152,91 @@
     'il ', 'lo ', 'la ', 'i ', 'gli ', 'le ', 'un ', 'uno ', 'una ', 'l ', 'del ', 'dello ', 'della ',
   ]);
 
+  const ENGLISH_THE_PREFIX = 'the ';
+
   function normalizeItalian(raw) {
     if (typeof raw !== 'string') return '';
     let s = raw.trim().toLowerCase();
     // Decompose accents -> ASCII
     s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-    // Replace apostrophes/hyphens/punctuation with spaces
-    s = s.replace(/['’‘`"“”\-–—_./(),:;!?]+/g, ' ');
+    // Normalize & connector before punctuation cleanup
+    s = s.replace(/&/g, ' & ');
+    // Replace apostrophes/hyphens/punctuation with spaces (keep & temporarily for variant expansion, then strip)
+    s = s.replace(/['’‘`"“”\-–—_./(),:;!?+&]+/g, ' ');
     // Collapse multiple spaces
     s = s.replace(/\s+/g, ' ').trim();
-    // Strip leading Italian article once (only if remaining >= 2 chars)
+    // Strip leading Italian article once (only if remaining >= MIN_ARTICLE_REMAINDER_LEN)
     for (const art of ITALIAN_ARTICLES) {
-      if (s.startsWith(art) && s.length - art.length >= 2) {
+      if (s.startsWith(art) && s.length - art.length >= GAME_CONFIG.MIN_ARTICLE_REMAINDER_LEN) {
         s = s.slice(art.length).trim();
         break;
       }
     }
     return s;
+  }
+
+  function expandNormalizedVariants(raw, allowEnglishArticleStrip = true) {
+    const out = [];
+    const seen = new Set();
+    const pushNorm = str => {
+      const n = normalizeItalian(str);
+      if (n && !seen.has(n)) {
+        seen.add(n);
+        out.push(n);
+      }
+    };
+
+    if (typeof raw !== 'string' || !raw.trim()) return out;
+    pushNorm(raw);
+
+    // Closed/joined hyphen variant (e.g. "Wi-Fi" <-> "wifi", "Covid-19" <-> "covid19", "e-gate" <-> "egate")
+    if (/[\-–—]/.test(raw)) {
+      const joinedNorm = normalizeItalian(raw.replace(/[\-–—]+/g, ''));
+      if (joinedNorm && joinedNorm.length >= GAME_CONFIG.MIN_HYPHEN_JOIN_LEN && !seen.has(joinedNorm)) {
+        seen.add(joinedNorm);
+        out.push(joinedNorm);
+      }
+    }
+
+    // Connector equivalences: "&" <-> "e" / "and", and symmetrical " e " <-> " and "
+    if (raw.includes('&')) {
+      pushNorm(raw.replace(/&/g, ' e '));
+      pushNorm(raw.replace(/&/g, ' and '));
+    }
+    const baseSnapshot = [...out];
+    for (const n of baseSnapshot) {
+      if (n.includes(' e ')) {
+        pushNorm(n.replace(/\be\b/g, 'and'));
+      }
+      if (n.includes(' and ')) {
+        pushNorm(n.replace(/\band\b/g, 'e'));
+      }
+    }
+
+    // Strip parenthetical disambiguators as secondary variant (e.g. "Morfeo (Sandman)" -> "morfeo", "Kempten (Allgäu)" -> "kempten")
+    if (raw.includes('(') && raw.includes(')')) {
+      const withoutParens = raw.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+      const strippedNorm = normalizeItalian(withoutParens);
+      if (strippedNorm && strippedNorm.length >= GAME_CONFIG.MIN_PAREN_STRIP_LEN && !seen.has(strippedNorm)) {
+        seen.add(strippedNorm);
+        out.push(strippedNorm);
+      }
+    }
+
+    // Safe English leading "the " stripping (e.g., "The Matrix" -> "matrix")
+    if (allowEnglishArticleStrip) {
+      const snapshot = [...out];
+      for (const n of snapshot) {
+        if (n.startsWith(ENGLISH_THE_PREFIX) && n.length - ENGLISH_THE_PREFIX.length >= GAME_CONFIG.MIN_ENGLISH_THE_REMAINDER_LEN) {
+          const stripped = n.slice(ENGLISH_THE_PREFIX.length).trim();
+          if (stripped && !seen.has(stripped)) {
+            seen.add(stripped);
+            out.push(stripped);
+          }
+        }
+      }
+    }
+    return out;
   }
 
   function levenshtein(a, b) {
@@ -130,7 +245,8 @@
     const n = b.length;
     if (m === 0) return n;
     if (n === 0) return m;
-    if (Math.abs(m - n) > 2) return 99;
+    const maxAllowed = GAME_CONFIG.FUZZY_DIST_2;
+    if (Math.abs(m - n) > maxAllowed) return GAME_CONFIG.LEVENSHTEIN_ABORT_SENTINEL;
     let prev = new Array(n + 1);
     let curr = new Array(n + 1);
     for (let j = 0; j <= n; j++) prev[j] = j;
@@ -142,7 +258,7 @@
         curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
         if (curr[j] < minRow) minRow = curr[j];
       }
-      if (minRow > 2) return 99;
+      if (minRow > maxAllowed) return GAME_CONFIG.LEVENSHTEIN_ABORT_SENTINEL;
       const tmp = prev;
       prev = curr;
       curr = tmp;
@@ -166,69 +282,186 @@
     return out;
   }
 
-  function buildCategoryIndex(categories, compactPacks = null) {
-    const indexById = new Map();
-    const list = [];
-    const seenById = new Map();
-    let totalCanonical = 0;
-    let totalAliases = 0;
+  function createRegistry() {
+    return {
+      indexById: new Map(),
+      seenById: new Map(),
+      list: [],
+      loadedPacks: new Set(),
+      pendingInherits: [],
+      totalCanonical: 0,
+      totalAliases: 0,
+    };
+  }
 
-    function ingestLine(rawItem, tierEnum, exactMap, byTier, seenCanonicalNorm, searchTerms, fuzzyTerms, addToFuzzy) {
+  function resolveValidationPolicy(cat) {
+    const manifest = (typeof window !== 'undefined' && window.PUFFER_PACK_MANIFEST)
+      ? window.PUFFER_PACK_MANIFEST
+      : null;
+    const manifestMeta = manifest && manifest.CATEGORY_BY_ID ? manifest.CATEGORY_BY_ID[cat.id] : null;
+    const policy = (manifestMeta && manifestMeta.validationPolicy) || {};
+    return {
+      allowFuzzy: typeof cat.allowFuzzy === 'boolean'
+        ? cat.allowFuzzy
+        : (typeof policy.allowFuzzy === 'boolean' ? policy.allowFuzzy : true),
+      allowEnglishArticleStrip: typeof cat.allowEnglishArticleStrip === 'boolean'
+        ? cat.allowEnglishArticleStrip
+        : (typeof policy.allowEnglishArticleStrip === 'boolean' ? policy.allowEnglishArticleStrip : true),
+    };
+  }
+
+  function applyInheritanceRule(registry, targetId, rule) {
+    const target = registry.indexById.get(targetId);
+    const targetSeen = registry.seenById.get(targetId);
+    const src = registry.indexById.get(rule && rule.id);
+    if (!target || !targetSeen || !src) return false;
+
+    const excluded = new Set(target.excludeNorms);
+    for (const rawEx of (rule.exclude || [])) {
+      for (const v of expandNormalizedVariants(rawEx, target.allowEnglishArticleStrip)) {
+        excluded.add(v);
+      }
+    }
+
+    const inheritedCanonicals = new Map();
+    let addedCanonicals = 0;
+    let addedAliases = 0;
+    for (const tierEnum of Object.values(RARITY_TIERS)) {
+      for (const entry of src.byTier[tierEnum]) {
+        if (excluded.has(entry.canonicalNorm)) continue;
+        const canonVariants = expandNormalizedVariants(entry.canonical, target.allowEnglishArticleStrip);
+        if (canonVariants.some(v => excluded.has(v))) continue;
+        if (targetSeen.has(entry.canonicalNorm)) {
+          // Canonical already exists in target (e.g., from compact pack) — still merge source aliases!
+          const existingEntry = target.exactMap.get(entry.canonicalNorm);
+          if (existingEntry) inheritedCanonicals.set(entry.canonicalNorm, existingEntry);
+          continue;
+        }
+        targetSeen.add(entry.canonicalNorm);
+        target.byTier[tierEnum].push(entry);
+        inheritedCanonicals.set(entry.canonicalNorm, entry);
+        addedCanonicals += 1;
+      }
+    }
+
+    for (const term of src.searchTerms) {
+      if (excluded.has(term.norm)) continue;
+      const entry = inheritedCanonicals.get(term.entry.canonicalNorm);
+      if (!entry) continue;
+      if (!target.exactMap.has(term.norm)) {
+        target.exactMap.set(term.norm, entry);
+        target.searchTerms.push({ norm: term.norm, entry });
+        if (term.norm !== entry.canonicalNorm) addedAliases += 1;
+        const fuzzyEligible = (entry.tier === RARITY_TIERS.COMUNE || entry.tier === RARITY_TIERS.NON_COMUNE);
+        if (fuzzyEligible && target.fuzzyTerms.length < GAME_CONFIG.FUZZY_POOL_LIMIT) {
+          target.fuzzyTerms.push({ norm: term.norm, entry });
+        }
+      }
+    }
+
+    target.canonicalCount = targetSeen.size;
+    registry.totalCanonical += addedCanonicals;
+    registry.totalAliases += addedAliases;
+    return true;
+  }
+
+  function registerPack(registry, packId, categories, compactPacks = null) {
+    if (!registry || !Array.isArray(categories)) return registry;
+    if (packId && registry.loadedPacks.has(packId)) {
+      return registry;
+    }
+
+    const newlyAdded = [];
+
+    function ingestLine(rawItem, tierEnum, catObj, seenCanonicalNorm, addToFuzzy) {
       if (typeof rawItem !== 'string' || !rawItem.trim()) return false;
       const parts = rawItem.split('|');
       const canonical = parts[0].trim();
-      const canonicalNorm = normalizeItalian(canonical);
+      const canonicalVariants = expandNormalizedVariants(canonical, catObj.allowEnglishArticleStrip);
+      const canonicalNorm = canonicalVariants[0] || '';
       if (!canonicalNorm || seenCanonicalNorm.has(canonicalNorm)) return false;
-      seenCanonicalNorm.add(canonicalNorm);
 
+      // Enforce explicit prompt exclusions before accepting canonical
+      for (const v of canonicalVariants) {
+        if (catObj.excludeNorms.has(v)) return false;
+      }
+
+      seenCanonicalNorm.add(canonicalNorm);
       const entry = {
         canonical,
         canonicalNorm,
         tier: tierEnum,
         points: GAME_CONFIG.RARITY_POINTS[tierEnum],
       };
-      byTier[tierEnum].push(entry);
-      totalCanonical += 1;
+      catObj.byTier[tierEnum].push(entry);
+      registry.totalCanonical += 1;
 
       for (let i = 0; i < parts.length; i++) {
         const rawPart = parts[i].trim();
         if (!rawPart) continue;
-        const norm = normalizeItalian(rawPart);
-        if (!norm) continue;
-        if (!exactMap.has(norm)) {
-          exactMap.set(norm, entry);
-          const pair = { norm, entry };
-          searchTerms.push(pair);
-          if (addToFuzzy && fuzzyTerms.length < GAME_CONFIG.FUZZY_POOL_LIMIT) {
-            fuzzyTerms.push(pair);
+        const variants = expandNormalizedVariants(rawPart, catObj.allowEnglishArticleStrip);
+        for (let vi = 0; vi < variants.length; vi++) {
+          const norm = variants[vi];
+          if (!norm || catObj.excludeNorms.has(norm)) continue;
+          if (!catObj.exactMap.has(norm)) {
+            catObj.exactMap.set(norm, entry);
+            const pair = { norm, entry };
+            catObj.searchTerms.push(pair);
+            if (addToFuzzy && catObj.fuzzyTerms.length < GAME_CONFIG.FUZZY_POOL_LIMIT) {
+              catObj.fuzzyTerms.push(pair);
+            }
+            if (i > 0 || vi > 0) registry.totalAliases += 1;
           }
-          if (i > 0) totalAliases += 1;
         }
       }
       return true;
     }
 
     for (const cat of categories) {
-      const exactMap = new Map(); // norm -> entry
-      const byTier = {
-        [RARITY_TIERS.COMUNE]: [],
-        [RARITY_TIERS.NON_COMUNE]: [],
-        [RARITY_TIERS.RARO]: [],
-        [RARITY_TIERS.LEGGENDARIO]: [],
-      };
-      const seenCanonicalNorm = new Set();
-      const searchTerms = []; // { norm, entry }
-      const fuzzyTerms = []; // bounded high-signal terms for fast typo tolerance
+      if (!cat || !cat.id || registry.indexById.has(cat.id)) continue;
 
-      // 1) Ingest curated tier arrays (always included in fuzzyTerms up to limit)
-      for (const [rawKey, tierEnum] of Object.entries(GAME_CONFIG.TIER_KEY_MAP)) {
-        const items = (cat.tiers && Array.isArray(cat.tiers[rawKey])) ? cat.tiers[rawKey] : [];
-        for (const rawItem of items) {
-          ingestLine(rawItem, tierEnum, exactMap, byTier, seenCanonicalNorm, searchTerms, fuzzyTerms, true);
+      const policy = resolveValidationPolicy(cat);
+      const excludeNorms = new Set();
+      if (Array.isArray(cat.exclude)) {
+        for (const rawEx of cat.exclude) {
+          for (const v of expandNormalizedVariants(rawEx, policy.allowEnglishArticleStrip)) {
+            excludeNorms.add(v);
+          }
         }
       }
 
-      // 2) Ingest compact newline-delimited external packs (e.g., GeoNames cities)
+      const built = {
+        id: cat.id,
+        group: packId || cat.group,
+        packId: packId || cat.group,
+        prompt: cat.prompt,
+        icon: cat.icon || '🐡',
+        allowFuzzy: policy.allowFuzzy,
+        allowEnglishArticleStrip: policy.allowEnglishArticleStrip,
+        excludeNorms,
+        exactMap: new Map(),
+        byTier: {
+          [RARITY_TIERS.COMUNE]: [],
+          [RARITY_TIERS.NON_COMUNE]: [],
+          [RARITY_TIERS.RARO]: [],
+          [RARITY_TIERS.LEGGENDARIO]: [],
+        },
+        searchTerms: [],
+        fuzzyTerms: [],
+        canonicalCount: 0,
+      };
+      const seenCanonicalNorm = new Set();
+
+      // 1) Curated tier arrays (fuzzy typo tolerance limited to COMUNE & NON_COMUNE to prevent false-positive hits on obscure RARO/LEGGENDARIO entries)
+      for (const [rawKey, tierEnum] of Object.entries(GAME_CONFIG.TIER_KEY_MAP)) {
+        const items = (cat.tiers && Array.isArray(cat.tiers[rawKey])) ? cat.tiers[rawKey] : [];
+        const allowFuzzy = (tierEnum === RARITY_TIERS.COMUNE || tierEnum === RARITY_TIERS.NON_COMUNE);
+        for (const rawItem of items) {
+          ingestLine(rawItem, tierEnum, built, seenCanonicalNorm, allowFuzzy);
+        }
+      }
+
+      // 2) Compact newline-delimited external datasets (e.g., GeoNames world cities)
       const packObj = (compactPacks && cat.compactPackKey) ? compactPacks[cat.compactPackKey] : null;
       if (packObj) {
         for (const [rawKey, tierEnum] of Object.entries(GAME_CONFIG.TIER_KEY_MAP)) {
@@ -237,81 +470,80 @@
           const allowFuzzy = (tierEnum === RARITY_TIERS.COMUNE || tierEnum === RARITY_TIERS.NON_COMUNE);
           const lines = blob.split('\n');
           for (let i = 0; i < lines.length; i++) {
-            ingestLine(lines[i], tierEnum, exactMap, byTier, seenCanonicalNorm, searchTerms, fuzzyTerms, allowFuzzy);
+            ingestLine(lines[i], tierEnum, built, seenCanonicalNorm, allowFuzzy);
           }
         }
       }
 
-      const built = {
-        id: cat.id,
-        group: cat.group,
-        prompt: cat.prompt,
-        icon: cat.icon || '🐡',
-        exactMap,
-        byTier,
-        searchTerms,
-        fuzzyTerms,
-        canonicalCount: seenCanonicalNorm.size,
-      };
-      indexById.set(cat.id, built);
-      seenById.set(cat.id, seenCanonicalNorm);
-      list.push(built);
+      built.canonicalCount = seenCanonicalNorm.size;
+      registry.indexById.set(cat.id, built);
+      registry.seenById.set(cat.id, seenCanonicalNorm);
+      registry.list.push(built);
+      newlyAdded.push(cat);
     }
 
-    // Second pass: inherit non-excluded entries & aliases from linked categories
-    for (const cat of categories) {
-      if (!Array.isArray(cat.inheritFrom) || cat.inheritFrom.length === 0) continue;
-      const target = indexById.get(cat.id);
-      const targetSeen = seenById.get(cat.id);
-      if (!target || !targetSeen) continue;
-
-      for (const rule of cat.inheritFrom) {
-        const src = indexById.get(rule && rule.id);
-        if (!src) continue;
-        const excluded = new Set((rule.exclude || []).map(normalizeItalian).filter(Boolean));
-        const inheritedCanonicals = new Map(); // canonicalNorm -> entry
-
-        for (const tierEnum of Object.values(RARITY_TIERS)) {
-          for (const entry of src.byTier[tierEnum]) {
-            if (excluded.has(entry.canonicalNorm) || targetSeen.has(entry.canonicalNorm)) continue;
-            targetSeen.add(entry.canonicalNorm);
-            target.byTier[tierEnum].push(entry);
-            inheritedCanonicals.set(entry.canonicalNorm, entry);
-          }
+    // Queue & resolve inheritFrom rules (works within pack and across lazy packs)
+    for (const cat of newlyAdded) {
+      if (Array.isArray(cat.inheritFrom)) {
+        for (const rule of cat.inheritFrom) {
+          registry.pendingInherits.push({ targetId: cat.id, rule });
         }
-
-        for (const term of src.searchTerms) {
-          const entry = inheritedCanonicals.get(term.entry.canonicalNorm);
-          if (!entry) continue;
-          if (!target.exactMap.has(term.norm)) {
-            target.exactMap.set(term.norm, entry);
-            target.searchTerms.push({ norm: term.norm, entry });
-            if (target.fuzzyTerms.length < GAME_CONFIG.FUZZY_POOL_LIMIT) {
-              target.fuzzyTerms.push({ norm: term.norm, entry });
-            }
-          }
-        }
-
-        target.canonicalCount = targetSeen.size;
       }
     }
 
-    return { indexById, list, totalCanonical, totalAliases };
+    const stillPending = [];
+    for (const item of registry.pendingInherits) {
+      const done = applyInheritanceRule(registry, item.targetId, item.rule);
+      if (!done) stillPending.push(item);
+    }
+    registry.pendingInherits = stillPending;
+
+    if (packId) registry.loadedPacks.add(packId);
+    return registry;
+  }
+
+  function buildCategoryIndex(categories, compactPacks = null) {
+    const registry = createRegistry();
+    registerPack(registry, null, categories, compactPacks);
+    return registry;
   }
 
   function validateAnswer(categoryIndexObj, usedCanonicalNorms, rawInput) {
-    const norm = normalizeItalian(rawInput);
+    if (!categoryIndexObj) {
+      return { ok: false, reason: 'NO_CATEGORY' };
+    }
+    const allowEnStrip = categoryIndexObj.allowEnglishArticleStrip !== false;
+    const inputVariants = expandNormalizedVariants(rawInput, allowEnStrip);
+    const norm = inputVariants[0] || '';
     if (!norm || norm.length < 1) {
       return { ok: false, reason: 'EMPTY' };
     }
+
+    // Explicit prompt-accuracy exclusion check BEFORE exact or fuzzy matching
+    if (categoryIndexObj.excludeNorms && categoryIndexObj.excludeNorms.size > 0) {
+      for (const v of inputVariants) {
+        if (categoryIndexObj.excludeNorms.has(v)) {
+          return { ok: false, reason: 'INVALID', normalized: norm, excluded: true };
+        }
+      }
+    }
+
     const used = usedCanonicalNorms instanceof Set ? usedCanonicalNorms : new Set(usedCanonicalNorms || []);
 
-    // 1. Exact normalized match (canonical or alias)
-    let hit = categoryIndexObj.exactMap.get(norm) || null;
+    // 1. Exact normalized match (canonical, aliases, connector/article variants)
+    let hit = null;
+    for (const v of inputVariants) {
+      const candidate = categoryIndexObj.exactMap.get(v);
+      if (candidate) {
+        hit = candidate;
+        break;
+      }
+    }
     let fuzzy = false;
 
-    // 2. Fuzzy Levenshtein fallback (when no exact match)
-    if (!hit) {
+    // 2. Fuzzy Levenshtein fallback (when permitted by category policy)
+    const canFuzzy = categoryIndexObj.allowFuzzy !== false;
+    if (!hit && canFuzzy) {
       const maxDist = maxAllowedTypos(norm.length);
       if (maxDist > 0) {
         let bestDist = maxDist + 1;
@@ -323,7 +555,7 @@
           if (d <= maxDist && d < bestDist) {
             bestDist = d;
             bestEntry = item.entry;
-            if (d === 1 && maxDist === 1) break;
+            if (d === GAME_CONFIG.FUZZY_DIST_1 && maxDist === GAME_CONFIG.FUZZY_DIST_1) break;
           }
         }
         if (bestEntry) {
@@ -371,13 +603,41 @@
     return code;
   }
 
-  function pickCategory(dbIndex, groupFilter, usedCategoryIds, rng = Math.random) {
-    const filtered = (!groupFilter || groupFilter === CATEGORY_GROUPS.ALL)
-      ? dbIndex.list
-      : dbIndex.list.filter(c => c.group === groupFilter);
-    const poolBase = filtered.length > 0 ? filtered : dbIndex.list;
-    const fresh = poolBase.filter(c => !(usedCategoryIds || []).includes(c.id));
-    const pool = fresh.length > 0 ? fresh : poolBase;
+  function normalizePackSelection(packFilter) {
+    if (!packFilter || packFilter === THEME_PACKS.ALL) {
+      return null; // null means ALL packs
+    }
+    if (Array.isArray(packFilter)) {
+      const cleaned = packFilter.filter(Boolean);
+      if (cleaned.length === 0 || cleaned.includes(THEME_PACKS.ALL)) return null;
+      return new Set(cleaned);
+    }
+    return new Set([packFilter]);
+  }
+
+  function getPlayableCategories(dbIndex, packFilter) {
+    if (!dbIndex || !Array.isArray(dbIndex.list)) return [];
+    const allowedSet = normalizePackSelection(packFilter);
+    return dbIndex.list.filter(cat => {
+      if (!cat || cat.canonicalCount < GAME_CONFIG.MIN_PLAYABLE_ANSWERS) return false;
+      if (!allowedSet) return true;
+      return allowedSet.has(cat.packId || cat.group);
+    });
+  }
+
+  function pickCategory(dbIndex, groupFilter, usedCategoryIds, rng = Math.random, previousCategoryId = null) {
+    const playable = getPlayableCategories(dbIndex, groupFilter);
+    if (playable.length === 0) return null;
+    const usedIds = usedCategoryIds || [];
+    const fresh = playable.filter(c => !usedIds.includes(c.id));
+    let pool = fresh;
+    if (pool.length === 0) {
+      // Cycle exhausted: avoid repeating the immediately previous category when >1 playable categories exist
+      const nonImmediate = (previousCategoryId && playable.length > 1)
+        ? playable.filter(c => c.id !== previousCategoryId)
+        : playable;
+      pool = nonImmediate.length > 0 ? nonImmediate : playable;
+    }
     return pool[Math.floor(rng() * pool.length)];
   }
 
@@ -389,6 +649,15 @@
       ? Number(settings.safetyBufferSec)
       : GAME_CONFIG.DEFAULT_SAFETY_BUFFER_MS / 1000;
 
+    let selectedPacks = [THEME_PACKS.ALL];
+    if (Array.isArray(settings?.selectedPacks) && settings.selectedPacks.length > 0) {
+      selectedPacks = settings.selectedPacks.includes(THEME_PACKS.ALL)
+        ? [THEME_PACKS.ALL]
+        : [...new Set(settings.selectedPacks)];
+    } else if (settings?.categoryGroup && settings.categoryGroup !== THEME_PACKS.ALL) {
+      selectedPacks = [settings.categoryGroup];
+    }
+
     return {
       roomCode,
       mode,
@@ -396,7 +665,8 @@
       settings: {
         startingHearts: safeHearts,
         safetyBufferMs: safeBufSec * 1000,
-        categoryGroup: settings?.categoryGroup || CATEGORY_GROUPS.ALL,
+        selectedPacks,
+        categoryGroup: selectedPacks.length === 1 ? selectedPacks[0] : THEME_PACKS.ALL,
         legendaryHeals: Boolean(settings?.legendaryHeals !== false),
       },
       players: players.map(p => ({
@@ -419,15 +689,15 @@
       categoryPrompt: '',
       categoryIcon: '🐡',
       categoryGroup: '',
-      usedAnswers: [], // [{ canonical, canonicalNorm, tier, points, playerName, override }]
+      usedAnswers: [],
       activePlayerIndex: 0,
       fuseDeadlineMs: 0,
       fuseTotalMs: 0,
       liveTyping: '',
       lastFeedback: null,
-      lastRejected: null, // { playerId, text }
-      lastBoom: null, // { playerName, playerId, eliminated }
-      rarestAnswer: null, // { canonical, tier, points, playerName, categoryPrompt }
+      lastRejected: null,
+      lastBoom: null,
+      rarestAnswer: null,
       winnerId: null,
     };
   }
@@ -453,7 +723,18 @@
   }
 
   function startCategoryRound(state, dbIndex, nowMs, rng = Math.random) {
-    const cat = pickCategory(dbIndex, state.settings.categoryGroup, state.usedCategoryIds, rng);
+    const packFilter = (state.settings.selectedPacks && state.settings.selectedPacks.length > 0)
+      ? state.settings.selectedPacks
+      : state.settings.categoryGroup;
+    const playable = getPlayableCategories(dbIndex, packFilter);
+    const hasFresh = playable.some(c => !state.usedCategoryIds.includes(c.id));
+    if (!hasFresh && playable.length > 0) {
+      state.usedCategoryIds = state.categoryId ? [state.categoryId] : [];
+    }
+    const cat = pickCategory(dbIndex, packFilter, state.usedCategoryIds, rng, state.categoryId);
+    if (!cat) {
+      throw new Error('Nessuna categoria pronta trovata nei pacchetti selezionati.');
+    }
     state.round += 1;
     if (!state.usedCategoryIds.includes(cat.id)) {
       state.usedCategoryIds.push(cat.id);
@@ -462,7 +743,7 @@
     state.categoryId = cat.id;
     state.categoryPrompt = cat.prompt;
     state.categoryIcon = cat.icon;
-    state.categoryGroup = cat.group;
+    state.categoryGroup = GAME_CONFIG.GROUP_LABELS[cat.packId || cat.group] || cat.group;
     state.usedAnswers = [];
     state.liveTyping = '';
     state.lastRejected = null;
@@ -558,7 +839,7 @@
           ? `Già detto! (${check.canonical})`
           : check.reason === 'EMPTY'
             ? 'Scrivi una risposta!'
-            : `"${rawInput.trim()}" non è in lista!`,
+            : `"${rawInput.trim()}" non è valida per questa categoria!`,
         canonical: check.canonical || null,
         at: nowMs,
       };
@@ -636,11 +917,54 @@
     return { ok: true, victim, eliminated, finished: state.phase === MATCH_PHASES.FINISHED };
   }
 
+  function handlePlayerDisconnect(state, playerId, nowMs) {
+    if (!state || state.phase === MATCH_PHASES.LOBBY || state.phase === MATCH_PHASES.FINISHED) {
+      return { ok: false, changed: false, finished: state ? state.phase === MATCH_PHASES.FINISHED : false };
+    }
+    const idx = state.players.findIndex(pl => pl.id === playerId);
+    if (idx === -1) return { ok: false, changed: false, finished: false };
+    const p = state.players[idx];
+    if (!p.alive && p.hearts === 0) {
+      return { ok: true, changed: false, finished: false };
+    }
+
+    const wasActive = (state.activePlayerIndex === idx);
+    p.alive = false;
+    p.hearts = 0;
+
+    if (wasActive) {
+      state.liveTyping = '';
+      state.lastRejected = null;
+    }
+
+    const alive = getAlivePlayers(state);
+    if (alive.length <= 1) {
+      const winner = alive[0] || [...state.players].sort((a, b) => b.points - a.points)[0];
+      if (winner && alive.length === 1) {
+        winner.points += GAME_CONFIG.SURVIVOR_BONUS_POINTS;
+      }
+      state.winnerId = winner ? winner.id : null;
+      state.phase = MATCH_PHASES.FINISHED;
+      state.lastFeedback = {
+        type: 'BOOM',
+        text: `${p.name} si è disconnesso!`,
+        at: nowMs,
+      };
+      return { ok: true, changed: true, wasActive, finished: true };
+    }
+
+    if (wasActive) {
+      state.activePlayerIndex = findNextAliveIndex(state, idx);
+      state.fuseDeadlineMs = computeNextDeadline(nowMs, state.fuseDeadlineMs, state.settings.safetyBufferMs);
+    }
+    return { ok: true, changed: true, wasActive, finished: false };
+  }
+
   function pickBotAnswer(dbIndex, state, bot, rng = Math.random) {
     const cat = dbIndex.indexById.get(state.categoryId);
     if (!cat) return null;
     const usedSet = new Set(state.usedAnswers.map(a => a.canonicalNorm));
-    const weights = bot.tierWeights || [40, 35, 20, 5];
+    const weights = bot.tierWeights || GAME_CONFIG.DEFAULT_BOT_TIER_WEIGHTS;
     const tiersOrder = [
       RARITY_TIERS.COMUNE,
       RARITY_TIERS.NON_COMUNE,
@@ -694,17 +1018,23 @@
   return {
     RARITY_TIERS,
     GAME_MODES,
+    THEME_PACKS,
     CATEGORY_GROUPS,
     MATCH_PHASES,
     GAME_CONFIG,
     normalizeItalian,
+    expandNormalizedVariants,
     levenshtein,
     collectCategories,
+    createRegistry,
+    registerPack,
     buildCategoryIndex,
+    getPlayableCategories,
     validateAnswer,
     rollHiddenFuseMs,
     computeNextDeadline,
     generateRoomCode,
+    pickCategory,
     createMatchState,
     getAlivePlayers,
     getActivePlayer,
@@ -712,6 +1042,7 @@
     submitTurnAnswer,
     applyHostOverride,
     handleFuseExplosion,
+    handlePlayerDisconnect,
     pickBotAnswer,
     getStandings,
   };
