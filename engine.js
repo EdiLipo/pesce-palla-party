@@ -667,7 +667,6 @@
         safetyBufferMs: safeBufSec * 1000,
         selectedPacks,
         categoryGroup: selectedPacks.length === 1 ? selectedPacks[0] : THEME_PACKS.ALL,
-        legendaryHeals: Boolean(settings?.legendaryHeals !== false),
       },
       players: players.map(p => ({
         id: p.id,
@@ -767,13 +766,8 @@
   function recordAcceptedAnswer(state, player, answerInfo, nowMs, isOverride = false) {
     player.points += answerInfo.points;
     player.answersCount += 1;
-    let healed = false;
     if (answerInfo.tier === RARITY_TIERS.LEGGENDARIO) {
       player.legendaryCount += 1;
-      if (state.settings.legendaryHeals && player.hearts < player.maxHearts) {
-        player.hearts += 1;
-        healed = true;
-      }
     }
 
     const pill = {
@@ -783,7 +777,6 @@
       points: answerInfo.points,
       playerName: player.name,
       playerId: player.id,
-      healed,
       override: isOverride,
       fuzzy: Boolean(answerInfo.fuzzy),
     };
