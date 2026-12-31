@@ -861,8 +861,11 @@
       prewriteDraft = '';
       $('answer-input').value = '';
     }
+    const keepKbFocus = document.activeElement === $('answer-input') || document.body.classList.contains('keyboard-open');
     renderArena();
-    if (canIControlActive()) $('answer-input').focus({ preventScroll: true });
+    if (canIControlActive() || (keepKbFocus && matchState.mode !== E.GAME_MODES.PASS_PHONE)) {
+      try { $('answer-input').focus({ preventScroll: true }); } catch { $('answer-input').focus(); }
+    }
     scheduleBotIfActive();
     sendStateToGuests();
   }
@@ -880,6 +883,7 @@
       window.PufferNet.sendToHost({ type: 'SUBMIT', text: txt });
       prewriteDraft = '';
       inp.value = '';
+      try { inp.focus({ preventScroll: true }); } catch { inp.focus(); }
     } else {
       processTurnSubmission(active.id, txt);
     }
@@ -1217,6 +1221,9 @@
     const canPrewrite = matchState.phase === E.MATCH_PHASES.PLAYING &&
       matchState.mode !== E.GAME_MODES.PASS_PHONE &&
       Boolean(myPlayer && myPlayer.alive);
+    const keepInputEnabled = matchState.mode !== E.GAME_MODES.PASS_PHONE &&
+      Boolean(myPlayer && myPlayer.alive) &&
+      (matchState.phase === E.MATCH_PHASES.PLAYING || matchState.phase === E.MATCH_PHASES.BOOM);
     const inp = $('answer-input');
     const sub = $('answer-submit-btn');
 
@@ -1250,7 +1257,7 @@
       }
     }
 
-    inp.disabled = !isMyTurn && !canPrewrite;
+    inp.disabled = !isMyTurn && !keepInputEnabled;
     sub.disabled = !isMyTurn;
     if (isMyTurn) {
       inp.placeholder = 'Scrivi una risposta...';
@@ -1421,6 +1428,13 @@
     };
 
     $('answer-form').addEventListener('submit', onAnswerSubmit);
+    // Keep soft keyboard open when tapping INVIA on mobile (prevent button from stealing input focus)
+    $('answer-submit-btn').addEventListener('pointerdown', e => {
+      e.preventDefault();
+    });
+    $('answer-submit-btn').addEventListener('mousedown', e => {
+      e.preventDefault();
+    });
     $('answer-input').addEventListener('input', onTypingInput);
     $('answer-input').addEventListener('focusin', () => setTimeout(syncKeyboardViewport, 120));
     $('answer-input').addEventListener('focusout', () => setTimeout(syncKeyboardViewport, 180));
