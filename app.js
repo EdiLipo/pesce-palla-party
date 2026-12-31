@@ -61,6 +61,19 @@
     if (!Array.isArray(ids)) return;
     savePref('pescepalla_recent_cats', JSON.stringify(ids.slice(-CFG.RECENT_CATEGORY_HISTORY_LIMIT)));
   }
+  function loadSessionTopicFamilies() {
+    try {
+      const raw = sessionStorage.getItem('pescepalla_session_families') || '[]';
+      const arr = JSON.parse(raw);
+      return Array.isArray(arr) ? arr.filter(x => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+  function saveSessionTopicFamilies(fams) {
+    if (!Array.isArray(fams)) return;
+    try { sessionStorage.setItem('pescepalla_session_families', JSON.stringify(fams)); } catch {}
+  }
 
   function escapeHtml(str) {
     return String(str ?? '')
@@ -871,12 +884,17 @@
       prewriteDraft = '';
       matchState = E.createMatchState({
         players: lobbyPlayers,
-        settings: { ...settings, recentCategoryIds: loadRecentCategoryIds() },
+        settings: {
+          ...settings,
+          recentCategoryIds: loadRecentCategoryIds(),
+          usedTopicFamilies: loadSessionTopicFamilies(),
+        },
         roomCode,
         mode,
       });
       E.startCategoryRound(matchState, dbIndex, Date.now());
       saveRecentCategoryIds(matchState.recentCategoryIds);
+      saveSessionTopicFamilies(matchState.usedTopicFamilies);
       showScreen('arena');
       renderArena();
       ensureTickLoop();
@@ -1058,6 +1076,7 @@
         lastAnswerBubbles.clear();
         E.startCategoryRound(matchState, dbIndex, Date.now());
         saveRecentCategoryIds(matchState.recentCategoryIds);
+        saveSessionTopicFamilies(matchState.usedTopicFamilies);
         renderArena();
         if (canIControlActive()) $('answer-input').focus();
         scheduleBotIfActive();
