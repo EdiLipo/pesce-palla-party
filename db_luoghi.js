@@ -353,6 +353,7 @@ window.PUFFER_DB_LUOGHI = [
     group: 'LUOGHI',
     prompt: 'Nomina una città fuori dall\'Italia',
     icon: '🌆',
+    inheritFrom: [{ id: 'capitali_mondo', exclude: ['Roma'] }],
     tiers: {
       comune: [
         'New York|nyc', 'Los Angeles', 'Chicago', 'Miami', 'San Francisco',
@@ -397,10 +398,13 @@ window.PUFFER_DB_LUOGHI = [
         'Mendoza', 'Rosario', 'Valparaiso', 'Cusco', 'Cartagena'
       ],
       leggendario: [
-        'Carcassonne', 'Colmar', 'Annecy', 'Biarrritz|biarritz', 'Heidelberg',
+        'Carcassonne', 'Colmar', 'Annecy', 'Biarritz', 'Heidelberg',
         'Rothenburg ob der Tauber', 'Bamberg', 'Weimar', 'Hallstatt', 'Krumlov|cesky krumlov',
         'Karlovy Vary', 'Sintra', 'Óbidos|obidos', 'Ronda', 'Segovia',
-        'Ávila|avila', 'Cadice|cadiz', 'Matera', 'Sighisoara', 'Brasov',
+        'Ávila|avila', 'Cadice|cadiz', 'Banja Luka', 'Sighisoara', 'Brasov',
+        'Tuzla', 'Zenica', 'Osijek', 'Maribor', 'Celje',
+        'Niš|nis', 'Subotica', 'Prizren', 'Durazzo|durres', 'Valona|vlore',
+        'Košice|kosice', 'Ostrava', 'Poznań|poznan', 'Łódź|lodz', 'Katowice',
         'Kotor', 'Mostar', 'Ohrid', 'Berat', 'Gjirokastër',
         'Tromso|tromsø', 'Lofoten', 'Akureyri', 'Tórshavn|torshavn', 'Nuuk',
         'Rovaniemi', 'Visby', 'Samarcanda', 'Bukhara', 'Khiva',
