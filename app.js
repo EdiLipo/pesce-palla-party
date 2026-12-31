@@ -441,7 +441,6 @@
       safetyBufferSec: Number($('set-buffer').value) || (CFG.DEFAULT_SAFETY_BUFFER_MS / 1000),
       selectedPacks: packs,
       categoryGroup: packs.length === 1 ? packs[0] : E.THEME_PACKS.ALL,
-      legendaryHeals: $('set-leg-heal').checked,
     };
   }
 
@@ -1149,7 +1148,7 @@
       if (f.type === 'ACCEPTED') {
         fb.className = 'feedback-line ok';
         const lbl = CFG.RARITY_LABELS[f.tier];
-        fb.textContent = `✅ ${f.canonical} (${lbl} +${f.points})${f.healed ? ' +1 🩷!' : ''}${f.fuzzy ? ' ~typo ok' : ''}`;
+        fb.textContent = `✅ ${f.canonical} (${lbl} +${f.points})${f.fuzzy ? ' ~typo ok' : ''}`;
       } else if (f.type === 'DUPLICATE' || f.type === 'INVALID' || f.type === 'EMPTY' || f.type === 'BOOM') {
         fb.className = 'feedback-line err';
         fb.textContent = `❌ ${f.text}`;
