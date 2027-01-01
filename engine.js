@@ -507,6 +507,13 @@
       if (!cat || !cat.id || registry.indexById.has(cat.id)) continue;
 
       const policy = resolveValidationPolicy(cat);
+      const manifest = (typeof window !== 'undefined' && window.PUFFER_PACK_MANIFEST)
+        ? window.PUFFER_PACK_MANIFEST
+        : null;
+      const manifestMeta = manifest && manifest.CATEGORY_BY_ID
+        ? manifest.CATEGORY_BY_ID[cat.id]
+        : null;
+      const isNew = Boolean(cat.isNew || (manifestMeta && manifestMeta.isNew));
       const excludeNorms = new Set();
       if (Array.isArray(cat.exclude)) {
         for (const rawEx of cat.exclude) {
@@ -525,6 +532,7 @@
         allowFuzzy: policy.allowFuzzy,
         allowPartialToken: allowsPartialTokenForCategory(cat),
         allowEnglishArticleStrip: policy.allowEnglishArticleStrip,
+        isNew,
         excludeNorms,
         exactMap: new Map(),
         byTier: {
@@ -799,7 +807,10 @@
     Object.freeze({ family: 'nature_animals', broad: false, re: /^(animali|mammiferi|uccelli|rettili_anfibi|insetti_aracnidi|razze_)/ }),
     Object.freeze({ family: 'food_produce', broad: false, re: /^(frutta_verdura|frutti_tutti|verdure_ortaggi)$/ }),
     Object.freeze({ family: 'body_anatomy', broad: false, re: /^(ossa_corpo_umano|muscoli_corpo_umano|organi_)/ }),
-    Object.freeze({ family: 'mythology', broad: false, re: /^(dei_mitologia_|creature_mitologiche)/ }),
+    Object.freeze({ family: 'mythology', broad: false, re: /^(dei_mitologia_|dei_egizi|titani_mostri_greci|creature_mitologiche)/ }),
+    Object.freeze({ family: 'materials_fabrics', broad: false, re: /^(materiali_tessuti|metalli_leghe|tessuti_stoffe|materiali_costruzione)$/ }),
+    Object.freeze({ family: 'us_pro_teams', broad: false, re: /^squadre_(nfl|nhl|mlb)$/ }),
+    Object.freeze({ family: 'weather_wind', broad: false, re: /^(fenomeni_meteo|venti_mondo)$/ }),
   ]);
 
   function getCategoryTopicMeta(cat) {
@@ -892,6 +903,14 @@
       const otherPack = pool.filter(c => (c.packId || c.group) !== previousPackId);
       if (otherPack.length > 0) {
         pool = otherPack;
+      }
+    }
+
+    // 4b. Prioritize newly added categories (manifest isNew: true) so players experience them first
+    if (pool.length > 1) {
+      const freshNewPool = pool.filter(c => Boolean(c.isNew));
+      if (freshNewPool.length > 0) {
+        pool = freshNewPool;
       }
     }
 
