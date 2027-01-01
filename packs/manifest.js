@@ -1,4 +1,4 @@
-// PESCE PALLA PARTY — Master Manifest: 8 Pacchetti Tematici & 250 Categorie
+// PESCE PALLA PARTY — Master Manifest: 8 Pacchetti Tematici & 286 Categorie
 // Ogni categoria dichiara prompt accurato, fonte dati aperta e stato di copertura dataset.
 (function (root) {
   'use strict';
@@ -26,8 +26,8 @@
       name: 'Cose in un XXX & Generico',
       shortName: 'Generico & Cose',
       icon: '🧩',
-      description: 'Il mega pacchetto generico: cose in un aeroporto, giardino, ospedale, ossa del corpo, malattie e 50 liste precise per rarità.',
-      targetCount: 50,
+      description: 'Il mega pacchetto generico: cose in un aeroporto, giardino, ospedale, ossa, materiali, nodi e 58 liste precise per rarità.',
+      targetCount: 58,
       featured: true,
       script: 'packs/pack_generico.js',
       extraScripts: Object.freeze([]),
@@ -49,8 +49,8 @@
       name: 'Geografia & Viaggi',
       shortName: 'Geografia',
       icon: '🌍',
-      description: 'Città, stati, capitali, isole, fiumi, monti e monumenti (GeoNames + Wikidata).',
-      targetCount: 35,
+      description: 'Città, stati, capitali, isole, fiumi, monti, elementi geografici, aerei e monumenti (GeoNames + Wikidata + Corpora).',
+      targetCount: 38,
       script: 'packs/pack_geografia.js',
       extraScripts: Object.freeze(['db_world_cities.js', 'db_geo_slices.js']),
       compactPackGlobal: 'PUFFER_CITY_PACKS',
@@ -60,8 +60,8 @@
       name: 'Sport: Calcio, NBA & Altri',
       shortName: 'Sport',
       icon: '⚽',
-      description: 'Calcio italiano & mondiale, NBA, Tennis, F1, MotoGP e Olimpiadi.',
-      targetCount: 25,
+      description: 'Calcio italiano & mondiale, NBA, NFL, NHL, MLB, Tennis, F1, MotoGP e Olimpiadi.',
+      targetCount: 28,
       script: 'packs/pack_sport.js',
       extraScripts: Object.freeze([]),
       compactPackGlobal: null,
@@ -82,8 +82,8 @@
       name: 'Cibo, Cucina & Vita Quotidiana',
       shortName: 'Cibo & Vita',
       icon: '🍝',
-      description: 'Piatti italiani e dal mondo, pasta, pizze, vini, cocktail e oggetti di tutti i giorni.',
-      targetCount: 25,
+      description: 'Piatti italiani e dal mondo, salse, pani, birre, tè, peperoncini, vini, cocktail e oggetti quotidiani.',
+      targetCount: 35,
       script: 'packs/pack_cibo.js',
       extraScripts: Object.freeze([]),
       compactPackGlobal: null,
@@ -93,8 +93,8 @@
       name: 'Musica, Celebrità & Brand',
       shortName: 'Musica & Brand',
       icon: '🎤',
-      description: 'Cantanti, band, Sanremo, rap, marche auto, moda, tech, libri e personaggi famosi.',
-      targetCount: 25,
+      description: 'Cantanti, band, Sanremo, rap, brand, arte, tech, giornali, libri e personaggi famosi.',
+      targetCount: 30,
       script: 'packs/pack_musica.js',
       extraScripts: Object.freeze([]),
       compactPackGlobal: null,
@@ -104,8 +104,8 @@
       name: 'Natura, Animali, Scienza & Mitologia',
       shortName: 'Natura & Scienza',
       icon: '🦁',
-      description: 'Animali, dinosauri, piante, tavola periodica, spazio, scienziati e mitologia.',
-      targetCount: 25,
+      description: 'Animali, dinosauri, piante, venti, cavalli, spazio, scienziati, zodiaco e mitologia.',
+      targetCount: 32,
       script: 'packs/pack_natura.js',
       extraScripts: Object.freeze([]),
       compactPackGlobal: null,
@@ -124,6 +124,7 @@
       icon,
       dataSource,
       status: status || DATASET_STATUS.PENDING_DATASET,
+      isNew: Boolean(opts && opts.isNew),
       validationPolicy: policy,
     });
   }
@@ -189,6 +190,15 @@
     c('tipi_edifici_abitazioni', K.GENERICO, 'Nomina un tipo di edificio o abitazione', '🏠', 'OpenStreetMap / MultiWordNet-IT / Wikidata', R),
     c('armi_storiche_medievali', K.GENERICO, 'Nomina un\'arma storica, bianca o medievale', '⚔️', 'MultiWordNet-IT / Wikidata', R),
     c('segnali_elementi_strada', K.GENERICO, 'Nomina un segnale stradale o elemento della strada', '🚦', 'Codice della Strada / OpenStreetMap / Wikidata', R),
+    // C) Nuove liste v15 (dariusk/corpora + Wikidata sitelinks) — priorità alta
+    c('contenitori_recipienti', K.GENERICO, 'Nomina un contenitore o recipiente (scatola, bottiglia, secchio, ecc.)', '📦', 'dariusk/corpora / Wikidata', R, { isNew: true }),
+    c('stanze_ambienti_casa', K.GENERICO, 'Nomina una stanza o ambiente di una casa o edificio', '🚪', 'dariusk/corpora / Wikidata', R, { isNew: true }),
+    c('metalli_leghe', K.GENERICO, 'Nomina un metallo o una lega metallica (ferro, ottone, bronzo, ecc.)', '⚙️', 'dariusk/corpora / Wikidata', R, { isNew: true }),
+    c('tessuti_stoffe', K.GENERICO, 'Nomina un tessuto, stoffa o fibra tessile (cotone, seta, lino, ecc.)', '🧶', 'dariusk/corpora / Wikidata', R, { isNew: true }),
+    c('materiali_costruzione', K.GENERICO, 'Nomina un materiale da costruzione (cemento, mattoni, legno, ecc.)', '🧱', 'dariusk/corpora / Wikidata', R, { isNew: true }),
+    c('profumi_odori', K.GENERICO, 'Nomina un profumo, aroma o odore caratteristico', '🌸', 'dariusk/corpora', R, { isNew: true }),
+    c('nodi_marinari', K.GENERICO, 'Nomina un nodo (marinaro, da montagna o comune)', '🪢', 'dariusk/corpora / Wikidata', R, { isNew: true }),
+    c('gradi_parentela', K.GENERICO, 'Nomina un grado di parentela (zio, cugino, suocero, ecc.)', '👨‍👩‍👧‍👦', 'dariusk/corpora', R, { isNew: true }),
 
     // =========================================================================
     // 1. CINEMA & SERIE TV (40 categorie)
@@ -272,6 +282,9 @@
     c('valute_mondo', K.GEOGRAFIA, 'Nomina una valuta (moneta) del mondo', '💱', 'ISO 4217 / Wikidata', R),
     c('lingue_mondo', K.GEOGRAFIA, 'Nomina una lingua parlata nel mondo', '🗣️', 'ISO 639 / Wikidata', R),
     c('aeroporti_famosi', K.GEOGRAFIA, 'Nomina un aeroporto famoso nel mondo', '🛫', 'OurAirports / Wikidata', R),
+    c('elementi_geografici', K.GEOGRAFIA, 'Nomina un elemento o formazione geografica (fiordo, istmo, atollo, ecc.)', '🗺️', 'dariusk/corpora / Wikidata', R, { isNew: true }),
+    c('modelli_aerei_commerciali', K.GEOGRAFIA, 'Nomina un modello di aereo di linea o jet commerciale', '✈️', 'dariusk/corpora / Wikidata', R, { isNew: true }),
+    c('religioni_credo', K.GEOGRAFIA, 'Nomina una religione, confessione o tradizione spirituale', '🕊️', 'dariusk/corpora / Wikidata', R, { isNew: true }),
 
     // =========================================================================
     // 3. SPORT: CALCIO, NBA & ALTRI (25 categorie)
@@ -301,6 +314,9 @@
     c('pugili_mma', K.SPORT, 'Nomina un pugile o lottatore UFC / MMA famoso', '🥊', 'Wikidata', R),
     c('ciclisti_famosi', K.SPORT, 'Nomina un ciclista famoso (Giro, Tour, ecc.)', '🚴', 'Wikidata', R),
     c('nuotatori_atletica', K.SPORT, 'Nomina un atleta famoso di atletica leggera o nuoto', '🏊', 'Wikidata', R),
+    c('squadre_nfl', K.SPORT, 'Nomina una squadra NFL (football americano)', '🏈', 'dariusk/corpora / Wikidata', R, { isNew: true }),
+    c('squadre_nhl', K.SPORT, 'Nomina una squadra NHL (hockey su ghiaccio)', '🏒', 'dariusk/corpora / Wikidata', R, { isNew: true }),
+    c('squadre_mlb', K.SPORT, 'Nomina una squadra MLB (baseball americano)', '⚾', 'dariusk/corpora / Wikidata', R, { isNew: true }),
 
     // =========================================================================
     // 4. CARTONI, ANIME & VIDEOGIOCHI (25 categorie)
@@ -359,6 +375,16 @@
     c('feste_ricorrenze', K.CIBO, 'Nomina una festa o ricorrenza (Natale, Carnevale, ecc.)', '🎉', 'Wikidata', R),
     c('colori_sfumature', K.CIBO, 'Nomina un colore o una sua sfumatura', '🎨', 'Wikidata', R),
     c('strumenti_fai_da_te', K.CIBO, 'Nomina un attrezzo da lavoro o fai-da-te', '🔧', 'Wikidata', R),
+    c('salse_condimenti', K.CIBO, 'Nomina una salsa o un condimento (maionese, ketchup, pesto, ecc.)', '🥫', 'dariusk/corpora / Wikidata', R, { isNew: true }),
+    c('tipi_pane_lievitati', K.CIBO, 'Nomina un tipo di pane, focaccia o prodotto da forno', '🥖', 'dariusk/corpora / Wikidata', R, { isNew: true }),
+    c('panini_sandwich', K.CIBO, 'Nomina un panino, toast o sandwich famoso', '🥪', 'dariusk/corpora / Wikidata', R, { isNew: true }),
+    c('salsicce_wurstel_mondo', K.CIBO, 'Nomina una salsiccia o insaccato famoso nel mondo', '🌭', 'dariusk/corpora / Wikidata', R, { isNew: true }),
+    c('peperoncini_piccanti', K.CIBO, 'Nomina una varietà di peperoncino piccante', '🌶️', 'dariusk/corpora / Wikidata', R, { isNew: true }),
+    c('tipi_te_infusi', K.CIBO, 'Nomina un tipo di tè, tisana o infuso', '🍵', 'dariusk/corpora / Wikidata', R, { isNew: true }),
+    c('stili_birra', K.CIBO, 'Nomina un tipo o stile di birra (Lager, IPA, Weiss, ecc.)', '🍺', 'dariusk/corpora / Wikidata', R, { isNew: true }),
+    c('ingredienti_pizza', K.CIBO, 'Nomina un condimento o ingrediente per la pizza', '🍕', 'dariusk/corpora', R, { isNew: true }),
+    c('crostacei_molluschi', K.CIBO, 'Nomina un crostaceo o mollusco commestibile', '🦞', 'dariusk/corpora / Wikidata', R, { isNew: true }),
+    c('varieta_mele', K.CIBO, 'Nomina una varietà di mela (Fuji, Golden, Renetta, ecc.)', '🍏', 'dariusk/corpora / Wikidata', R, { isNew: true }),
 
     // =========================================================================
     // 6. MUSICA, CELEBRITÀ & BRAND (25 categorie)
@@ -388,6 +414,11 @@
     c('libri_romanzi_famosi', K.MUSICA, 'Nomina un libro o romanzo famoso', '📖', 'Wikidata / OpenLibrary', R),
     c('marchi_snack_bibite', K.MUSICA, 'Nomina un marchio famoso di snack, caramelle o bibite', '🍫', 'OpenFoodFacts / Wikidata', R),
     c('compagnie_aeree', K.MUSICA, 'Nomina una compagnia aerea del mondo', '✈️', 'OpenFlights / Wikidata', R),
+    c('correnti_artistiche', K.MUSICA, 'Nomina un movimento o corrente artistica (Barocco, Cubismo, Pop Art...)', '🎨', 'dariusk/corpora / Wikidata', R, { isNew: true }),
+    c('coppie_famosissime', K.MUSICA, 'Nomina una coppia o duo famoso (reale, artistico o immaginario)', '🤝', 'dariusk/corpora', R, { isNew: true }),
+    c('linguaggi_programmazione', K.MUSICA, 'Nomina un linguaggio di programmazione', '💻', 'dariusk/corpora / Wikidata', R, { isNew: true }),
+    c('social_network_siti', K.MUSICA, 'Nomina un social network o piattaforma web famosa', '🌐', 'dariusk/corpora / Wikidata', R, { isNew: true }),
+    c('quotidiani_giornali', K.MUSICA, 'Nomina un quotidiano, giornale o rivista famosa', '📰', 'dariusk/corpora / Wikidata', R, { isNew: true }),
 
     // =========================================================================
     // 7. NATURA, ANIMALI, SCIENZA & MITOLOGIA (25 categorie)
@@ -417,6 +448,13 @@
     c('pietre_preziose_minerali', K.NATURA, 'Nomina una pietra preziosa, gemma o minerale', '💎', 'Wikidata', R),
     c('fenomeni_meteo', K.NATURA, 'Nomina un fenomeno atmosferico o naturale', '🌩️', 'Wikidata', R),
     c('parchi_nazionali', K.NATURA, 'Nomina un parco nazionale o riserva naturale famosa', '🏞️', 'Wikidata', R),
+    c('venti_mondo', K.NATURA, 'Nomina un vento (Maestrale, Scirocco, Bora, Tramontana, ecc.)', '💨', 'dariusk/corpora / Wikidata', R, { isNew: true }),
+    c('piante_velenose', K.NATURA, 'Nomina una pianta o bacca velenosa o tossica', '☠️', 'dariusk/corpora / Wikidata', R, { isNew: true }),
+    c('razze_cavalli', K.NATURA, 'Nomina una razza di cavallo (Purosangue, Frisone, Appaloosa, ecc.)', '🐴', 'dariusk/corpora / Wikidata', R, { isNew: true }),
+    c('dei_egizi', K.NATURA, 'Nomina un dio o figura della mitologia egizia', '𓂀', 'dariusk/corpora / Wikidata', R, { isNew: true }),
+    c('titani_mostri_greci', K.NATURA, 'Nomina un mostro o titano della mitologia greca', '🐉', 'dariusk/corpora / Wikidata', R, { isNew: true }),
+    c('segni_zodiacali', K.NATURA, 'Nomina un segno zodiacale (occidentale o cinese)', '♈', 'dariusk/corpora', R, { isNew: true }),
+    c('forme_governo', K.NATURA, 'Nomina una forma di governo o sistema politico', '🏛️', 'dariusk/corpora / Wikidata', R, { isNew: true }),
   ]);
 
   const PACK_BY_ID = Object.freeze(
@@ -433,7 +471,7 @@
     }, {})
   );
 
-  const ASSET_VERSION = '20261231-v14';
+  const ASSET_VERSION = '20261231-v15';
 
   const manifest = Object.freeze({
     ASSET_VERSION,
