@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Pesce Palla Party 🐡 — Trivia Multiplayer in Italiano</title>
-  <meta name="description" content="Sfida i tuoi amici al gioco del pesce palla esplosivo in italiano! 8 Pacchetti Tematici, 250 categorie accurate, risposte rare e zero lag.">
-  <link rel="stylesheet" href="styles.css?v=20261231-v14">
+  <meta name="description" content="Sfida i tuoi amici al gioco del pesce palla esplosivo in italiano! 8 Pacchetti Tematici, 286 categorie accurate, risposte rare e zero lag.">
+  <link rel="stylesheet" href="styles.css?v=20261231-v15">
 </head>
 <body>
   <div class="caustics"></div>
@@ -90,7 +90,7 @@
                 <label>PACCHETTI TEMATICI (LAZY)</label>
                 <div class="pack-header-actions">
                   <button type="button" class="mini-pill-btn" id="packs-select-all-btn">🎲 Tutti</button>
-                  <button type="button" class="mini-pill-btn mini-pill-accent" id="open-catalog-btn">📋 250 Categorie</button>
+                  <button type="button" class="mini-pill-btn mini-pill-accent" id="open-catalog-btn">📋 286 Categorie</button>
                 </div>
               </div>
               <div class="pack-grid" id="pack-grid" role="group" aria-label="Seleziona pacchetti tematici"></div>
@@ -282,12 +282,12 @@
     </section>
   </main>
 
-  <!-- 250-CATEGORY CATALOG MODAL -->
+  <!-- 286-CATEGORY CATALOG MODAL -->
   <div id="catalog-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="catalog-title">
     <div class="card-panel modal-card">
       <div class="modal-header">
         <div>
-          <h2 id="catalog-title" class="panel-heading" style="margin:0;">📋 CATALOGO 250 CATEGORIE</h2>
+          <h2 id="catalog-title" class="panel-heading" style="margin:0;">📋 CATALOGO 286 CATEGORIE</h2>
           <div class="modal-subtitle" id="catalog-subtitle">8 Pacchetti Tematici • Dataset aperti accurati</div>
         </div>
         <button type="button" class="pill-btn" id="close-catalog-btn" aria-label="Chiudi catalogo">✕ Chiudi</button>
@@ -305,10 +305,10 @@
   <!-- PeerJS per stanze online senza server/database -->
   <script defer src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <!-- Solo manifest + motore al primo caricamento (~40KB): gli 8 pacchetti si caricano lazy on-demand! -->
-  <script defer src="packs/manifest.js?v=20261231-v14"></script>
-  <script defer src="engine.js?v=20261231-v14"></script>
-  <script defer src="pack_loader.js?v=20261231-v14"></script>
-  <script defer src="net.js?v=20261231-v14"></script>
-  <script defer src="app.js?v=20261231-v14"></script>
+  <script defer src="packs/manifest.js?v=20261231-v15"></script>
+  <script defer src="engine.js?v=20261231-v15"></script>
+  <script defer src="pack_loader.js?v=20261231-v15"></script>
+  <script defer src="net.js?v=20261231-v15"></script>
+  <script defer src="app.js?v=20261231-v15"></script>
 </body>
 </html>
