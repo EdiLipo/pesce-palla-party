@@ -157,17 +157,18 @@ SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
       'Gallo|Rooster', 'Cane|Dog', 'Maiale|Cinghiale|Pig', 'Ofiuco|Ophiuchus'
     ) -MaxItems 30))
 
-  # 7. forme_governo (governments/governmentForms.json + Wikidata Q1307214)
+  # 7. forme_governo (governments/governmentForms.json + Wikidata Q1307214 direct instances)
   $out.Add((Build-HybridCategory `
     -Id 'forme_governo' -Group 'NATURA' `
     -Prompt 'Nomina una forma di governo o sistema politico' `
     -Icon '🏛️' `
     -CorporaPath 'governments/governmentForms.json' `
+    -ExcludeTerms @('Laos', 'Corea del Nord', 'North Korea') `
     -Sparql @'
 SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
-  ?item wdt:P31/wdt:P279* wd:Q1307214 .
+  ?item wdt:P31 wd:Q1307214 .
   ?item wikibase:sitelinks ?sl .
-  FILTER(?sl >= 15)
+  FILTER(?sl >= 12)
   OPTIONAL { ?item rdfs:label ?itLabel FILTER(LANG(?itLabel)="it") }
   OPTIONAL { ?item rdfs:label ?enLabel FILTER(LANG(?enLabel)="en") }
 } ORDER BY DESC(?sl) LIMIT 100
@@ -190,17 +191,18 @@ SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
 function Build-CorporaGeografia {
   $out = New-Object System.Collections.Generic.List[object]
 
-  # 1. elementi_geografici (geography/geographic_features.json + Wikidata)
+  # 1. elementi_geografici (geography/geographic_features.json + Wikidata Q271669 direct landform subclasses)
   $out.Add((Build-HybridCategory `
     -Id 'elementi_geografici' -Group 'GEOGRAFIA' `
     -Prompt 'Nomina un elemento o formazione geografica (fiordo, istmo, atollo, ecc.)' `
     -Icon '🗺️' `
     -CorporaPath 'geography/geographic_features.json' `
+    -ExcludeTerms @('casa', 'house', 'aeroporto', 'airport', 'carcere', 'prison', 'porta', 'door', 'costellazione', 'constellation', 'fabbrica', 'factory', 'tempio', 'temple', 'tetto', 'roof', 'cielo', 'heaven', 'scala', 'stairs', 'laboratorio', 'laboratory', 'mulino', 'mill') `
     -Sparql @'
 SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
-  ?item wdt:P279* wd:Q618123 .
+  ?item wdt:P279 wd:Q271669 .
   ?item wikibase:sitelinks ?sl .
-  FILTER(?sl >= 20)
+  FILTER(?sl >= 12)
   OPTIONAL { ?item rdfs:label ?itLabel FILTER(LANG(?itLabel)="it") }
   OPTIONAL { ?item rdfs:label ?enLabel FILTER(LANG(?enLabel)="en") }
 } ORDER BY DESC(?sl) LIMIT 120
@@ -216,15 +218,16 @@ SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
       'Meandro', 'Morena', 'Calanco', 'Dolomia', 'Altopiano carsico', 'Geyser', 'Soffione'
     ) -MaxItems 120))
 
-  # 2. modelli_aerei_commerciali (transportation/commercial-aircraft.json + Wikidata Q15056995)
+  # 2. modelli_aerei_commerciali (transportation/commercial-aircraft.json + Wikidata Q210932 airliner)
   $out.Add((Build-HybridCategory `
     -Id 'modelli_aerei_commerciali' -Group 'GEOGRAFIA' `
     -Prompt 'Nomina un modello di aereo di linea o jet commerciale' `
     -Icon '✈️' `
     -CorporaPath 'transportation/commercial-aircraft.json' `
+    -ExcludeTerms @('Eurocopter EC 135', 'EC135', 'Fokker D.VII', 'Sukhoi Su-11', 'Shenyang J-15', 'Denel AH-2 Rooivalk', 'Rooivalk') `
     -Sparql @'
 SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
-  ?item wdt:P31/wdt:P279* wd:Q15056995 .
+  ?item wdt:P31/wdt:P279* wd:Q210932 .
   ?item wikibase:sitelinks ?sl .
   FILTER(?sl >= 12)
   OPTIONAL { ?item rdfs:label ?itLabel FILTER(LANG(?itLabel)="it") }
@@ -241,17 +244,18 @@ SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
       'Cessna Citation', 'Gulfstream G650', 'Learjet', 'Comac C919', 'Boeing 707', 'Boeing 727'
     ) -MaxItems 150))
 
-  # 3. religioni_credo (religion/religions.json + Wikidata Q9174)
+  # 3. religioni_credo (religion/religions.json + Wikidata Q9174 direct instances)
   $out.Add((Build-HybridCategory `
     -Id 'religioni_credo' -Group 'GEOGRAFIA' `
     -Prompt 'Nomina una religione, confessione o tradizione spirituale' `
     -Icon '🕊️' `
     -CorporaPath 'religion/religions.json' `
+    -ExcludeTerms @('Padre nostro', 'Lord''s Prayer', 'Salve Regina', 'Liturgia delle ore', 'Liturgy of the Hours', 'Kyrie eleison', 'Kyrie') `
     -Sparql @'
 SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
-  ?item wdt:P31/wdt:P279* wd:Q9174 .
+  ?item wdt:P31 wd:Q9174 .
   ?item wikibase:sitelinks ?sl .
-  FILTER(?sl >= 18)
+  FILTER(?sl >= 12)
   OPTIONAL { ?item rdfs:label ?itLabel FILTER(LANG(?itLabel)="it") }
   OPTIONAL { ?item rdfs:label ?enLabel FILTER(LANG(?enLabel)="en") }
 } ORDER BY DESC(?sl) LIMIT 120
@@ -273,17 +277,18 @@ SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
 function Build-CorporaMusica {
   $out = New-Object System.Collections.Generic.List[object]
 
-  # 1. correnti_artistiche (art/isms.json + Wikidata Q968159)
+  # 1. correnti_artistiche (art/isms.json + Wikidata Q968159 direct instances)
   $out.Add((Build-HybridCategory `
     -Id 'correnti_artistiche' -Group 'MUSICA' `
     -Prompt 'Nomina un movimento o corrente artistica (Barocco, Cubismo, Pop Art...)' `
     -Icon '🎨' `
     -CorporaPath 'art/isms.json' `
+    -ExcludeTerms @('umorismo', 'humor', 'satira', 'satire', 'poema epico', 'epic poem', 'Ritratti del Fayoum', 'Fayum mummy portraits') `
     -Sparql @'
 SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
-  ?item wdt:P31/wdt:P279* wd:Q968159 .
+  ?item wdt:P31 wd:Q968159 .
   ?item wikibase:sitelinks ?sl .
-  FILTER(?sl >= 15)
+  FILTER(?sl >= 12)
   OPTIONAL { ?item rdfs:label ?itLabel FILTER(LANG(?itLabel)="it") }
   OPTIONAL { ?item rdfs:label ?enLabel FILTER(LANG(?enLabel)="en") }
 } ORDER BY DESC(?sl) LIMIT 130
@@ -334,6 +339,7 @@ SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
     -Prompt 'Nomina un linguaggio di programmazione' `
     -Icon '💻' `
     -CorporaPath 'technology/programming_languages_popular.json' `
+    -ExcludeTerms @('C--', 'Cascading Style Sheets', 'VisiCalc') `
     -Sparql @'
 SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
   ?item wdt:P31 wd:Q9143 .
@@ -413,20 +419,13 @@ SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
 function Build-CorporaSport {
   $out = New-Object System.Collections.Generic.List[object]
 
-  # 1. squadre_nfl (sports/nfl_teams.json + Wikidata Q17156793)
+  # 1. squadre_nfl (32 current NFL franchises)
   $out.Add((Build-HybridCategory `
     -Id 'squadre_nfl' -Group 'SPORT' `
     -Prompt 'Nomina una squadra NFL (football americano)' `
     -Icon '🏈' `
     -CorporaPath 'sports/nfl_teams.json' `
-    -Sparql @'
-SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
-  ?item wdt:P31 wd:Q17156793 .
-  ?item wikibase:sitelinks ?sl .
-  OPTIONAL { ?item rdfs:label ?itLabel FILTER(LANG(?itLabel)="it") }
-  OPTIONAL { ?item rdfs:label ?enLabel FILTER(LANG(?enLabel)="en") }
-} ORDER BY DESC(?sl) LIMIT 40
-'@ `
+    -Sparql '' `
     -CoreSeeds @(
       'Kansas City Chiefs|Chiefs', 'San Francisco 49ers|49ers', 'Dallas Cowboys|Cowboys',
       'New England Patriots|Patriots', 'Green Bay Packers|Packers', 'Pittsburgh Steelers|Steelers',
@@ -439,22 +438,15 @@ SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
       'Indianapolis Colts|Colts', 'Jacksonville Jaguars|Jaguars', 'Tennessee Titans|Titans',
       'Los Angeles Chargers|Chargers', 'Arizona Cardinals|Cardinals', 'Atlanta Falcons|Falcons',
       'Carolina Panthers|Panthers', 'Washington Commanders|Commanders'
-    ) -MaxItems 40))
+    ) -MaxItems 32))
 
-  # 2. squadre_nhl (sports/nhl_teams.json + Wikidata Q1215884)
+  # 2. squadre_nhl (32 current NHL franchises)
   $out.Add((Build-HybridCategory `
     -Id 'squadre_nhl' -Group 'SPORT' `
     -Prompt 'Nomina una squadra NHL (hockey su ghiaccio)' `
     -Icon '🏒' `
     -CorporaPath 'sports/nhl_teams.json' `
-    -Sparql @'
-SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
-  ?item wdt:P31 wd:Q1215884 .
-  ?item wikibase:sitelinks ?sl .
-  OPTIONAL { ?item rdfs:label ?itLabel FILTER(LANG(?itLabel)="it") }
-  OPTIONAL { ?item rdfs:label ?enLabel FILTER(LANG(?enLabel)="en") }
-} ORDER BY DESC(?sl) LIMIT 40
-'@ `
+    -Sparql '' `
     -CoreSeeds @(
       'Montreal Canadiens|Canadiens', 'Toronto Maple Leafs|Maple Leafs', 'Boston Bruins|Bruins',
       'New York Rangers|Rangers', 'Chicago Blackhawks|Blackhawks', 'Detroit Red Wings|Red Wings',
@@ -467,22 +459,15 @@ SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
       'St. Louis Blues|Blues', 'Nashville Predators|Predators', 'Minnesota Wild|Wild',
       'San Jose Sharks|Sharks', 'Anaheim Ducks|Ducks', 'Columbus Blue Jackets|Blue Jackets',
       'Seattle Kraken|Kraken', 'Utah Hockey Club|Arizona Coyotes'
-    ) -MaxItems 40))
+    ) -MaxItems 32))
 
-  # 3. squadre_mlb (sports/mlb_teams.json + Wikidata Q13406554)
+  # 3. squadre_mlb (30 current MLB franchises)
   $out.Add((Build-HybridCategory `
     -Id 'squadre_mlb' -Group 'SPORT' `
     -Prompt 'Nomina una squadra MLB (baseball americano)' `
     -Icon '⚾' `
     -CorporaPath 'sports/mlb_teams.json' `
-    -Sparql @'
-SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
-  ?item wdt:P31 wd:Q13406554 .
-  ?item wikibase:sitelinks ?sl .
-  OPTIONAL { ?item rdfs:label ?itLabel FILTER(LANG(?itLabel)="it") }
-  OPTIONAL { ?item rdfs:label ?enLabel FILTER(LANG(?enLabel)="en") }
-} ORDER BY DESC(?sl) LIMIT 40
-'@ `
+    -Sparql '' `
     -CoreSeeds @(
       'New York Yankees|Yankees', 'Los Angeles Dodgers|Dodgers', 'Boston Red Sox|Red Sox',
       'Chicago Cubs|Cubs', 'San Francisco Giants|Giants', 'St. Louis Cardinals|Cardinals',
@@ -494,7 +479,7 @@ SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
       'Los Angeles Angels|Angels', 'Arizona Diamondbacks|Diamondbacks', 'Colorado Rockies|Rockies',
       'Miami Marlins|Marlins', 'Washington Nationals|Nationals', 'Pittsburgh Pirates|Pirates',
       'Cincinnati Reds|Reds', 'Milwaukee Brewers|Brewers', 'Tampa Bay Rays|Rays'
-    ) -MaxItems 35))
+    ) -MaxItems 30))
 
   return $out
 }
