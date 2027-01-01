@@ -62,6 +62,8 @@ function Get-CorporaStrings([string]$relPath) {
 function Clean-CandidateName([string]$s) {
   if ([string]::IsNullOrWhiteSpace($s)) { return '' }
   $t = $s.Trim()
+  # Strip Wikipedia wiki-italic/bold quote artifacts (e.g. ''El Clásico'')
+  $t = $t -replace "^'+|'+$", ''
   # Strip parenthetical disambiguations like "(film)", "(band)", "(drink)"
   $t = $t -replace '\s*\([^)]{1,30}\)\s*$', ''
   $t = ($t -replace '\s+', ' ').Trim()
@@ -81,10 +83,17 @@ function Build-HybridCategory {
     [string[]]$ExtraCorporaPaths = @(),
     [string]$Sparql = '',
     [string[]]$CoreSeeds = @(),
+    [string[]]$ExcludeTerms = @(),
     [int]$MaxItems = 120
   )
 
   Write-Host "`n=== Building [$Group] $Id ==="
+
+  $excludeSet = New-Object 'System.Collections.Generic.HashSet[string]'
+  foreach ($ex in $ExcludeTerms) {
+    $ek = Get-NormKey $ex
+    if ($ek) { [void]$excludeSet.Add($ek) }
+  }
 
   # 1. Fetch Wikidata items with real sitelinks
   $wdMap = @{}       # normKey -> @{ canon; aliases; sl }
@@ -139,7 +148,7 @@ function Build-HybridCategory {
     $canon = Clean-CandidateName $rawCanon
     if (-not $canon) { return }
     $ck = Get-NormKey $canon
-    if (-not $ck -or $seenCanon.Contains($ck) -or $seenAlias.Contains($ck)) { return }
+    if (-not $ck -or $excludeSet.Contains($ck) -or $seenCanon.Contains($ck) -or $seenAlias.Contains($ck)) { return }
 
     $validAliases = New-Object System.Collections.Generic.List[string]
     [void]$seenCanon.Add($ck)
@@ -148,7 +157,7 @@ function Build-HybridCategory {
       $ca = Clean-CandidateName $a
       if (-not $ca) { continue }
       $ak = Get-NormKey $ca
-      if (-not $ak -or $seenAlias.Contains($ak) -or $seenCanon.Contains($ak)) { continue }
+      if (-not $ak -or $excludeSet.Contains($ak) -or $seenAlias.Contains($ak) -or $seenCanon.Contains($ak)) { continue }
       [void]$seenAlias.Add($ak)
       $validAliases.Add($ca)
     }
