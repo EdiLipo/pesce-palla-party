@@ -162,6 +162,7 @@ SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
     -Prompt 'Nomina un tipo di tè, tisana o infuso' `
     -Icon '🍵' `
     -CorporaPath 'foods/tea.json' `
+    -ExcludeTerms @('Christmas', 'Compressed', 'Chinese Sweet') `
     -Sparql @'
 SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
   ?item wdt:P31/wdt:P279* wd:Q6097 .
@@ -187,15 +188,16 @@ SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
       'Tè alla vaniglia', 'Decotto di alloro', 'Canarino', 'Tè turco|Cay'
     ) -MaxItems 150))
 
-  # 7. stili_birra (foods/beer_styles.json + Wikidata Q205375)
+  # 7. stili_birra (foods/beer_styles.json + Wikidata Q205375 direct instances)
   $out.Add((Build-HybridCategory `
     -Id 'stili_birra' -Group 'CIBO' `
     -Prompt 'Nomina un tipo o stile di birra (Lager, IPA, Weiss, ecc.)' `
     -Icon '🍺' `
     -CorporaPath 'foods/beer_styles.json' `
+    -ExcludeTerms @('NexusMods') `
     -Sparql @'
 SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
-  ?item wdt:P31/wdt:P279* wd:Q205375 .
+  ?item wdt:P31 wd:Q205375 .
   ?item wikibase:sitelinks ?sl .
   FILTER(?sl >= 6)
   OPTIONAL { ?item rdfs:label ?itLabel FILTER(LANG(?itLabel)="it") }
@@ -241,7 +243,7 @@ SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
       'Patate', 'Pollo', 'Bacon', 'Carne macinata', 'Broccoli', 'Asparagi', 'Avocado', 'Miele'
     ) -MaxItems 100))
 
-  # 9. crostacei_molluschi (foods/shellfish.json + Wikidata Q19070 / Q25326)
+  # 9. crostacei_molluschi (foods/shellfish.json + Wikidata Q25364 Crustacea / Q25326 Mollusca)
   $out.Add((Build-HybridCategory `
     -Id 'crostacei_molluschi' -Group 'CIBO' `
     -Prompt 'Nomina un crostaceo o mollusco commestibile' `
@@ -249,7 +251,7 @@ SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
     -CorporaPath 'foods/shellfish.json' `
     -Sparql @'
 SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
-  { ?item wdt:P171* wd:Q25326 . } UNION { ?item wdt:P171* wd:Q25363 . }
+  { ?item wdt:P171* wd:Q25326 . } UNION { ?item wdt:P171* wd:Q25364 . }
   ?item wikibase:sitelinks ?sl .
   FILTER(?sl >= 16)
   OPTIONAL { ?item rdfs:label ?itLabel FILTER(LANG(?itLabel)="it") }
@@ -300,17 +302,18 @@ SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
 function Build-CorporaGenerico {
   $out = New-Object System.Collections.Generic.List[object]
 
-  # 1. contenitori_recipienti (objects/containers.json + Wikidata Q987767)
+  # 1. contenitori_recipienti (objects/containers.json + Wikidata Q987767 direct subclasses)
   $out.Add((Build-HybridCategory `
     -Id 'contenitori_recipienti' -Group 'GENERICO' `
     -Prompt 'Nomina un contenitore o recipiente (scatola, bottiglia, secchio, ecc.)' `
     -Icon '📦' `
     -CorporaPath 'objects/containers.json' `
+    -ExcludeTerms @('ITER', 'CANDU', 'Voyager Golden Record', 'Pool of Bethesda', 'Lake Mead') `
     -Sparql @'
 SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
-  ?item wdt:P31/wdt:P279* wd:Q987767 .
+  ?item wdt:P279 wd:Q987767 .
   ?item wikibase:sitelinks ?sl .
-  FILTER(?sl >= 18)
+  FILTER(?sl >= 12)
   OPTIONAL { ?item rdfs:label ?itLabel FILTER(LANG(?itLabel)="it") }
   OPTIONAL { ?item rdfs:label ?enLabel FILTER(LANG(?enLabel)="en") }
 } ORDER BY DESC(?sl) LIMIT 120
@@ -326,7 +329,7 @@ SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
       'Pisside', 'Silo', 'Cisterna', 'Serbatoio', 'Container', 'Vasca', 'Mastello', 'Tino', 'Paiolo'
     ) -MaxItems 120))
 
-  # 2. stanze_ambienti_casa (architecture/rooms.json + Wikidata Q180516)
+  # 2. stanze_ambienti_casa (architecture/rooms.json + Wikidata Q180516 direct subclasses)
   $out.Add((Build-HybridCategory `
     -Id 'stanze_ambienti_casa' -Group 'GENERICO' `
     -Prompt 'Nomina una stanza o ambiente di una casa o edificio' `
@@ -334,9 +337,9 @@ SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
     -CorporaPath 'architecture/rooms.json' `
     -Sparql @'
 SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
-  ?item wdt:P31/wdt:P279* wd:Q180516 .
+  ?item wdt:P279 wd:Q180516 .
   ?item wikibase:sitelinks ?sl .
-  FILTER(?sl >= 15)
+  FILTER(?sl >= 10)
   OPTIONAL { ?item rdfs:label ?itLabel FILTER(LANG(?itLabel)="it") }
   OPTIONAL { ?item rdfs:label ?enLabel FILTER(LANG(?enLabel)="en") }
 } ORDER BY DESC(?sl) LIMIT 120
@@ -382,17 +385,18 @@ SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
       'Nitinol', 'Costantana', 'Electrum|Elettro', 'Metallo bianco', 'Babbitt', 'Bronzo fosforoso'
     ) -MaxItems 120))
 
-  # 4. tessuti_stoffe (materials/fabrics.json + Wikidata Q28823)
+  # 4. tessuti_stoffe (materials/fabrics.json + Wikidata Q28823 direct subclasses)
   $out.Add((Build-HybridCategory `
     -Id 'tessuti_stoffe' -Group 'GENERICO' `
     -Prompt 'Nomina un tessuto, stoffa o fibra tessile (cotone, seta, lino, ecc.)' `
     -Icon '🧶' `
     -CorporaPath 'materials/fabrics.json' `
+    -ExcludeTerms @('epitrachil', 'orarion', 'La dama e l''unicorno', 'The Lady and the Unicorn') `
     -Sparql @'
 SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
-  ?item wdt:P31/wdt:P279* wd:Q28823 .
+  ?item wdt:P279 wd:Q28823 .
   ?item wikibase:sitelinks ?sl .
-  FILTER(?sl >= 12)
+  FILTER(?sl >= 10)
   OPTIONAL { ?item rdfs:label ?itLabel FILTER(LANG(?itLabel)="it") }
   OPTIONAL { ?item rdfs:label ?enLabel FILTER(LANG(?enLabel)="en") }
 } ORDER BY DESC(?sl) LIMIT 130
@@ -409,7 +413,7 @@ SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
       'Satinato', 'Neoprene', 'Tnt|Tessuto non tessuto', 'Bamboo|Fibra di bambù', 'Modal', 'Tencel'
     ) -MaxItems 130))
 
-  # 5. materiali_costruzione (materials/building-materials.json + Wikidata Q206615)
+  # 5. materiali_costruzione (materials/building-materials.json + Wikidata Q206615 direct subclasses)
   $out.Add((Build-HybridCategory `
     -Id 'materiali_costruzione' -Group 'GENERICO' `
     -Prompt 'Nomina un materiale da costruzione (cemento, mattoni, legno, ecc.)' `
@@ -417,9 +421,9 @@ SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
     -CorporaPath 'materials/building-materials.json' `
     -Sparql @'
 SELECT DISTINCT ?item ?itLabel ?enLabel ?sl WHERE {
-  ?item wdt:P31/wdt:P279* wd:Q206615 .
+  ?item wdt:P279 wd:Q206615 .
   ?item wikibase:sitelinks ?sl .
-  FILTER(?sl >= 12)
+  FILTER(?sl >= 10)
   OPTIONAL { ?item rdfs:label ?itLabel FILTER(LANG(?itLabel)="it") }
   OPTIONAL { ?item rdfs:label ?enLabel FILTER(LANG(?enLabel)="en") }
 } ORDER BY DESC(?sl) LIMIT 120
