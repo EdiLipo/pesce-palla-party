@@ -507,9 +507,8 @@
       if (!cat || !cat.id || registry.indexById.has(cat.id)) continue;
 
       const policy = resolveValidationPolicy(cat);
-      const manifest = (typeof window !== 'undefined' && window.PUFFER_PACK_MANIFEST)
-        ? window.PUFFER_PACK_MANIFEST
-        : null;
+      const g = (typeof window !== 'undefined') ? window : globalThis;
+      const manifest = g.PUFFER_PACK_MANIFEST || null;
       const manifestMeta = manifest && manifest.CATEGORY_BY_ID
         ? manifest.CATEGORY_BY_ID[cat.id]
         : null;
